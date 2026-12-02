@@ -300,7 +300,7 @@ The interface is in **Italian** when the operating system is in Italian, and in 
 2. Choose **Verify signatures** or **Extract documents**: the table fills up while the program works.
 3. **Expand a row** (double click, or Enter) to see every check performed, the signer, the certificate and the document.
 4. From there: open or extract the document, open/export the certificate, see the e-invoice summary, copy the report.
-5. *Report* exports everything to **CSV** (Excel) or to an **HTML** page.
+5. *Report* exports everything to **CSV** (Excel), an **HTML** page or the **ETSI validation report** (XML), optionally signed with your own certificate together with a PDF version.
 
 Files and folders passed on the command line are opened right away:
 
@@ -368,7 +368,35 @@ The AgID Trusted List is downloaded at every start (with a cached copy and a cop
 
 A downloaded copy with an invalid signature or an unknown signer is rejected; a tampered local copy is never loaded. The status is shown in *Settings → Trusted roots* and in the status bar.
 
-> P7MReader is a technical verification tool: it is not a *qualified validation service* under Article 33 of the eIDAS Regulation and its results have no legal value by themselves.
+> P7MReader is a technical verification tool, like the providers' free programs: it is not a *qualified validation service* (Articles 33 and 40 of the eIDAS Regulation), which only a qualified provider can offer, returning a report signed by the provider. See [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32).
+
+## Validation according to eIDAS Article 32
+
+Beyond the technical checks, for every signature P7MReader applies **item by item the requirements of Article 32(1) and (2) of Regulation (EU) No 910/2014** (eIDAS) for validating qualified signatures. It also applies them to seals (Article 40) and to advanced signatures and seals based on a qualified certificate (Article 32a / 40a, without the qualified-device requirement). Expanding a row shows the *eIDAS validation* section:
+
+| | Requirement (Article 32(1)) | How it is established |
+|---|---|---|
+| a) | Qualified certificate at the time of signing (Annex I) | Certificate QcStatements + AgID Trusted List qualifications at signing time |
+| b) | Issued by a qualified provider and valid at the time of signing | Chain up to the list's CA/QC service, service status at that date, validity, OCSP/CRL revocation |
+| c) | Signature validation data matching the data provided | Cryptographic signature and signature-certificate binding (*signing-certificate*) |
+| d) | Data identifying the signatory correctly provided | Name, tax code (TINIT-…), organisation from the certificate |
+| e) | Use of a pseudonym clearly indicated | Certificate *pseudonym* attribute: if present, it is shown next to the name and in a note |
+| f) | Created by a qualified device (QSCD) | Certificate and Trusted List (remote signing included); not required for Article 32a |
+| g) | Integrity of the signed data | Digest, PDF changes after signing, XML signature coverage |
+| h) | Advanced signature requirements (Article 26) at the time of signing | Unique link, key usage, no weak algorithms |
+| para. 2 | Security-relevant issues detected | Weak algorithms, revocation not established, invalid timestamp, Trusted List expired or not checked against the EU LOTL |
+
+The conclusion is one sentence: *requirements met*, *cannot be fully established* (e.g. revocation not established) or *not met*, with the first missing requirement. Next to it are the **ETSI EN 319 102-1 outcome** (*TOTAL-PASSED*, *TOTAL-FAILED*, *INDETERMINATE* with a sub-indication such as *HASH_FAILURE*, *REVOKED_NO_POE* or *TRY_LATER*) and the **ETSI TS 119 172-4 qualification** (*QESig*, *QESeal*, *AdESigQC*…), using the same codes as the European Commission's DSS library.
+
+With *Settings → Verification → Strict validation* the table shows "Verified" only when the ETSI validation gives *TOTAL-PASSED*: revocation that cannot be established, or is turned off, becomes "Warning".
+
+### ETSI validation report, optionally signed
+
+*Report → ETSI validation report (XML)* saves all validations in the European **ETSI TS 119 102-2** format (v1.4.1), readable by other tools: for each signature the indication, sub-indication, qualification, validation and proof-of-existence time, signer (with the pseudonym flag), certificates, every check and every Article 32 requirement as an evaluated constraint. The automated tests validate it against the **official XSD schema**.
+
+*Report → Signed validation report (XML + PDF)* signs the report with your own certificate in a **PKCS#12** file (`.p12` / `.pfx`; the password is never saved): the XML gets an enveloped **XAdES** signature, as the ETSI schema provides, and a **PDF** version with a **PAdES** signature is saved next to it. Anyone can check that the report has not been changed, P7MReader included. It follows the spirit of Article 33(1)(b) (signed validation result), but it remains **your signature**, not that of a qualified provider.
+
+> P7MReader validates according to the requirements of Articles 32, 32a and 40 and the ETSI standards, as a technical tool, like the providers' free programs. It is not a *qualified validation service* (Articles 33 and 40): only a qualified trust service provider, supervised by AgID and listed in the Trusted List, can offer one, returning a report signed or sealed by itself (in Italy, as of November 2026, the list includes *InfoCert QSVS*). P7MReader's results have no legal value by themselves.
 
 ## Extraction
 
@@ -415,6 +443,8 @@ Italian qualified trust service providers (QTSPs) each give away their own progr
 | Thousands of files and whole folders, clean names on extraction | Yes | Varies by program |
 | Reason for the outcome of every check, eIDAS qualification (QES, seal, QSCD), provider status at signing time | Yes, always shown | Level of detail varies by program |
 | Trusted List accepted only if its signature is intact and the signer is the one published by the European Commission (LOTL) | Yes | Not publicly documented |
+| eIDAS Article 32 requirements checked item by item, ETSI EN 319 102-1 outcome | Yes | Not stated in the manuals consulted |
+| Validation report in the European ETSI TS 119 102-2 format, signable (XAdES + PAdES PDF) | Yes | Not stated in the manuals consulted |
 | Italian e-invoice summary and CSV/HTML report | Yes | Varies |
 | Built-in updater, with SHA-256 check of the package | Yes | Depends on the program |
 | Account, registration, usage limits | None | Depends: e.g. GoSign without signing in has a monthly limit<sup>[2]</sup> |

@@ -1,5 +1,5 @@
 """
-P7MReader 3.2.1 - Verifica firme digitali ed estrazione documenti
+P7MReader 3.3.0 - Verifica firme digitali ed estrazione documenti
 Supporto: CAdES (.p7m, .p7s, anche annidati / base64), PAdES (.pdf), XAdES (.xml, fatture elettroniche)
 
 Uso:    python P7MReader.py [file o cartelle...]      python P7MReader.py --selftest
@@ -7,6 +7,18 @@ Build:  build_p7mreader.bat  (PyInstaller, P7MReader.spec)
 Dipendenze: PyQt6, pyhanko, pyhanko-certvalidator, asn1crypto, cryptography, lxml
 
 Changelog
+3.3.0 (2026-12-02)
+- Aggiunto: convalida secondo l'art. 32 del Regolamento eIDAS (e 32 bis, 40): per ogni firma i requisiti del par. 1,
+  lettere a-h, e del par. 2, voce per voce con il motivo; controllo dello pseudonimo (lett. e), mostrato accanto al nome
+- Aggiunto: esito secondo ETSI EN 319 102-1 (TOTAL-PASSED / TOTAL-FAILED / INDETERMINATE e sotto-indicazione) e
+  qualificazione secondo ETSI TS 119 172-4 (QESig, QESeal, AdESigQC...), con i codici della libreria DSS della Commissione
+- Aggiunto: impostazione "Convalida rigorosa": "Verificato" solo con esito ETSI TOTAL-PASSED
+- Aggiunto: rapporto di convalida ETSI TS 119 102-2 (XML), valido secondo lo schema ufficiale v1.4.1
+- Aggiunto: rapporto firmato con un certificato dell'utente (.p12 / .pfx): firma XAdES racchiusa nell'XML e versione PDF
+  con firma PAdES; P7MReader verifica le proprie firme e scopre ogni modifica
+- packaging/prova_convalida.py: prove automatiche (casi sintetici, schema ETSI, firme RSA/ECDSA/PAdES) nella build
+- README: sezione sulla convalida secondo l'art. 32 e precisazione sull'art. 33 (servizio qualificato)
+
 3.2.1 (2026-12-02)
 - Pacchetti compilati con cryptography 51 e lxml 6.2 (le altre librerie erano gia' le piu' recenti);
   verificato che la Trusted List AgID carichi tutte le radici anche con i controlli X.509 piu' severi di cryptography 51
@@ -88,6 +100,7 @@ import threading
 import subprocess
 import traceback
 import weakref
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -144,7 +157,7 @@ for _nome_log in ("pyhanko", "pyhanko_certvalidator"):      # gli esiti li gesti
     logging.getLogger(_nome_log).setLevel(logging.CRITICAL)
 
 APP_NAME = "P7MReader"
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.3.0"
 ESTENSIONI_VERIFICA = ('.p7m', '.p7s', '.pdf', '.xml')
 ESTENSIONI_ESTRAI = ('.p7m',)
 MAX_ANNIDAMENTO = 6
@@ -180,6 +193,8 @@ class Impostazioni:
         "colonne_estrai": "",
         "lingua": "auto",              # auto (segue Windows) / it / en
         "animazioni": True,            # animazioni della zona di rilascio (spente anche se Windows le disattiva)
+        "convalida_rigorosa": False,
+        "p12_rapporto": "",            # ultimo file .p12/.pfx usato per firmare il rapporto (la password non si salva mai)   # esito "Verificato" solo con convalida ETSI TOTAL-PASSED (revoca accertata compresa)
         "aggiornamenti_auto": True,    # all'avvio chiede a GitHub l'ultima versione (al massimo una volta al giorno)
         "agg_ultimo_controllo": 0,     # istante dell'ultimo controllo (secondi)
         "agg_ignorata": "",            # versione per cui l'utente ha scelto "Salta questa versione"
@@ -515,6 +530,7 @@ class Controllo:
     stato: str                        # ok / warn / error / none (solo informativo)
     dettaglio: str = ""
     codice: str = ""                   # identificativo interno (indipendente dalla lingua): tl, qualificazione...
+    valore: str = ""                   # dato strutturato (per "qualificazione": QESig, QESeal, AdESigQC... come in ETSI TS 119 172-4)
 
 
 @dataclass
@@ -550,6 +566,16 @@ class FirmaInfo:
     contatto: str = ""
     modifiche: str = ""
     mod_livello: str = ""
+    valore_firma: Optional[bytes] = None   # valore crittografico della firma: la identifica nel rapporto ETSI
+    # convalida secondo il Regolamento eIDAS (art. 32 / 32 bis / 40) ed ETSI EN 319 102-1 / TS 119 172-4
+    articolo: str = ""                 # "32", "32 bis", "40", "40 bis", "26" (avanzata), "" (non applicabile)
+    requisiti: List[Controllo] = field(default_factory=list)
+    conclusione: str = ""              # esito dei requisiti eIDAS, in una frase
+    conclusione_stato: str = "none"    # ok / warn / error
+    indicazione: str = ""              # TOTAL-PASSED / TOTAL-FAILED / INDETERMINATE (ETSI EN 319 102-1)
+    sotto_indicazione: str = ""        # es. HASH_FAILURE, TRY_LATER, NO_CERTIFICATE_CHAIN_FOUND
+    qualifica: str = ""                # QESig, AdESigQC, ... (anche indeterminateQESig, notAdESbutQC... come in DSS)
+    pseudonimo: str = ""               # pseudonimo indicato nel certificato (art. 32, par. 1, lett. e)
 
 
 @dataclass
@@ -909,6 +935,7 @@ def carica_tsl(online: bool):
             codice, autenticita = autenticita_tsl(dati, firmatari)
             if codice in ("ok", "non_autenticata"):
                 _scrivi_atomico(cache, dati)
+                meta["autenticita"] = codice
                 return servizi, meta, _descrivi_tsl(meta, T("aggiornata online")), autenticita
             rifiuti.append(T("copia scaricata scartata: {motivo}", motivo=autenticita))
         except Exception:
@@ -923,6 +950,7 @@ def carica_tsl(online: bool):
             if codice == "alterata":                   # una copia locale manomessa non si usa mai
                 rifiuti.append(f"{origine}: {autenticita}")
                 continue
+            meta["autenticita"] = codice
             return servizi, meta, _descrivi_tsl(meta, f"{origine}, {motivo}"), "\n".join([autenticita] + rifiuti)
         except Exception:
             continue
@@ -1511,26 +1539,26 @@ def controllo_qualificazione(cert, servizi: List[ServizioTSL], quando, tsa=False
     """Qualificazione eIDAS alla data della firma (o della marca): QES, sigillo qualificato, AdES/QC, non qualificata."""
     nome, data = T("Qualificazione eIDAS"), fmt_data(quando)
 
-    def esito(stato, testo):
-        return Controllo(nome, stato, testo, "qualificazione")
+    def esito(stato, testo, valore=""):
+        return Controllo(nome, stato, testo, "qualificazione", valore)
 
     def attivi(tipi):
         return [(s, i) for s in servizi if s.tipo in tipi and (i := s.istanza_a(quando)) is not None and i.stato in _STATI_ATTIVI]
 
     if tsa:
         if attivi({"TSA/QTST"}):
-            return esito("ok", T("servizio di marca temporale qualificato (TSA/QTST) attivo al {data}", data=data))
-        return esito("none", T("marca temporale non qualificata secondo la Trusted List"))
+            return esito("ok", T("servizio di marca temporale qualificato (TSA/QTST) attivo al {data}", data=data), "QTST")
+        return esito("none", T("marca temporale non qualificata secondo la Trusted List"), "TST")
     info = info_qc(cert)
     if not any(s.tipo == "CA/QC" for s in servizi):
         if info["qc"]:
             return esito("warn", T("il certificato si dichiara qualificato, ma il certificatore non è tra i servizi "
-                                   "qualificati della Trusted List"))
-        return esito("none", T("certificato non qualificato: firma elettronica avanzata"))
+                                   "qualificati della Trusted List"), "UnknownQC")
+        return esito("none", T("certificato non qualificato: firma elettronica avanzata"), "AdES")
     servizio = attivi({"CA/QC"})
     if not servizio:
         return esito("warn", T("al {data} il servizio qualificato del certificatore non era attivo: "
-                               "la firma non è qualificata", data=data))
+                               "la firma non è qualificata", data=data), "AdES")
     _s, ist = servizio[0]
     qc, qscd, tipi, remota = info["qc"], info["qscd"], set(info["tipi"]), False
     for qualificatori, criteri in ist.qualificazioni:
@@ -1556,20 +1584,20 @@ def controllo_qualificazione(cert, servizi: List[ServizioTSL], quando, tsa=False
         qc = False                     # il servizio non e' qualificato per quel tipo di certificato
     if not qc:
         if info["qc"]:
-            return esito("warn", T("la Trusted List non conferma la qualificazione dichiarata dal certificato"))
-        return esito("none", T("certificato non qualificato secondo la Trusted List"))
+            return esito("warn", T("la Trusted List non conferma la qualificazione dichiarata dal certificato"), "UnknownQC")
+        return esito("none", T("certificato non qualificato secondo la Trusted List"), "AdES")
     dispositivo = T("dispositivo qualificato gestito dal prestatore (firma remota)") if remota else T("dispositivo qualificato (QSCD)")
     if "esign" in tipi:
         if qscd:
-            return esito("ok", T("firma elettronica qualificata (QES): certificato qualificato su {dispositivo}", dispositivo=dispositivo))
-        return esito("none", T("firma elettronica avanzata con certificato qualificato (AdES/QC): nessun dispositivo qualificato"))
+            return esito("ok", T("firma elettronica qualificata (QES): certificato qualificato su {dispositivo}", dispositivo=dispositivo), "QESig")
+        return esito("none", T("firma elettronica avanzata con certificato qualificato (AdES/QC): nessun dispositivo qualificato"), "AdESigQC")
     if "eseal" in tipi:
         if qscd:
-            return esito("ok", T("sigillo elettronico qualificato: certificato qualificato su {dispositivo}", dispositivo=dispositivo))
-        return esito("none", T("sigillo elettronico avanzato con certificato qualificato (AdES/QC): nessun dispositivo qualificato"))
+            return esito("ok", T("sigillo elettronico qualificato: certificato qualificato su {dispositivo}", dispositivo=dispositivo), "QESeal")
+        return esito("none", T("sigillo elettronico avanzato con certificato qualificato (AdES/QC): nessun dispositivo qualificato"), "AdESealQC")
     if "web" in tipi:
-        return esito("warn", T("certificato qualificato per siti web (QWAC): non è destinato alla firma di documenti"))
-    return esito("none", T("certificato qualificato di tipo non determinabile dalla Trusted List"))
+        return esito("warn", T("certificato qualificato per siti web (QWAC): non è destinato alla firma di documenti"), "NA")
+    return esito("none", T("certificato qualificato di tipo non determinabile dalla Trusted List"), "UnknownQC")
 
 
 def controlli_trusted_list(cert, extra, quando, tsa=False) -> List[Controllo]:
@@ -1790,11 +1818,261 @@ def combina_esito(fi: FirmaInfo):
         c = next((x for x in fi.controlli if x.stato == s), None)
         if c is not None:
             fi.stato, fi.esito = s, f"{c.nome}: {c.dettaglio}"
+            applica_convalida(fi)
             return
     fi.stato = "ok"
     qualificata = any(c.codice == "qualificazione" and c.stato == "ok" for c in fi.controlli)
     fi.esito = (T("Firma valida e qualificata eIDAS: integrità, certificato, catena e qualificazione verificati") if qualificata
                 else T("Firma valida: integrità, certificato e catena di fiducia verificati"))
+    applica_convalida(fi)
+
+
+# ============================================================ CONVALIDA eIDAS (art. 32, 32 bis, 40) ed ETSI
+# Requisiti dell'art. 32, par. 1 e 2, del Regolamento (UE) 910/2014 (eIDAS) per la convalida delle firme qualificate;
+# l'art. 40 li applica ai sigilli, il 32 bis alle firme avanzate con certificato qualificato (senza il dispositivo).
+# L'esito tecnico segue le indicazioni di ETSI EN 319 102-1, la qualificazione quelle di ETSI TS 119 172-4 (URI come in
+# DSS, la libreria di riferimento della Commissione europea). P7MReader esegue la convalida secondo questi requisiti,
+# ma NON e' un servizio di convalida qualificato (art. 33): quello lo offre solo un prestatore qualificato.
+OID_PSEUDONIMO = '2.5.4.65'
+_QUALIFICATE = {"QESig", "QESeal"}
+_CON_QC = {"QESig", "QESeal", "AdESigQC", "AdESealQC"}
+
+
+def _per_nome():
+    """Nome del controllo (nella lingua dell'interfaccia) -> codice stabile."""
+    return {T("Integrità del documento"): "integrita", T("Legame firma-certificato"): "legame", T("Marca temporale"): "marca",
+            T("Validità del certificato"): "validita", T("Catena di fiducia"): "catena", T("Revoca"): "revoca",
+            T("Validazione del certificato"): "validazione", T("Trusted List AgID"): "tl", T("Qualificazione eIDAS"): "qualificazione",
+            T("Algoritmi"): "algoritmi", T("Uso della chiave"): "uso_chiave", T("Data di firma"): "data", T("Certificato"): "certificato",
+            T("Copertura"): "copertura", T("Modifiche dopo la firma"): "modifiche"}
+
+
+def controlli_per_codice(fi: FirmaInfo) -> dict:
+    nomi = _per_nome()
+    out = {}
+    for c in fi.controlli:
+        out.setdefault(c.codice or nomi.get(c.nome, c.nome), c)
+    return out
+
+
+def dati_soggetto(der: Optional[bytes]) -> dict:
+    """Attributi del soggetto del certificato (nome, cognome, CN, codice fiscale, organizzazione, pseudonimo)."""
+    out = {}
+    if not der:
+        return out
+    try:
+        cert = x509.Certificate.load(der)
+        for rdn in cert.subject.chosen:
+            for atv in rdn:
+                oid = atv['type'].dotted
+                try:
+                    v = atv['value'].native
+                except Exception:
+                    v = ""
+                v = v if isinstance(v, str) else str(v)
+                chiave = {'2.5.4.3': 'cn', '2.5.4.42': 'nome', '2.5.4.4': 'cognome', '2.5.4.5': 'seriale', '2.5.4.10': 'org',
+                          '2.5.4.97': 'id_org', OID_PSEUDONIMO: 'pseudonimo', '2.5.4.6': 'paese'}.get(oid)
+                if chiave and v:
+                    out.setdefault(chiave, v)
+    except Exception:
+        pass
+    return out
+
+
+def _indicazione_etsi(fi: FirmaInfo, c: dict) -> Tuple[str, str]:
+    """Indicazione principale e sotto-indicazione secondo ETSI EN 319 102-1 (convalida di base, con marca se presente)."""
+    if not fi.cert_der or ("certificato" in c and c["certificato"].stato == "error"):
+        return "INDETERMINATE", "NO_SIGNING_CERTIFICATE_FOUND"
+    integ = c.get("integrita")
+    if integ is not None and integ.stato == "error":
+        msg = integ.dettaglio.lower()
+        impronta = any(x in msg for x in (T("impronta").lower(), "digest", "message-digest"))
+        crypto = T("firma crittografica").lower() in msg
+        return "TOTAL-FAILED", ("HASH_FAILURE" if impronta and not crypto else "SIG_CRYPTO_FAILURE")
+    if integ is not None and integ.stato == "warn":
+        return "INDETERMINATE", ("SIGNED_DATA_NOT_FOUND" if "detached" in integ.dettaglio.lower() else "FORMAT_FAILURE")
+    if c.get("legame") is not None and c["legame"].stato == "error":
+        return "INDETERMINATE", "NO_SIGNING_CERTIFICATE_FOUND"
+    if c.get("modifiche") is not None and c["modifiche"].stato == "error":
+        return "INDETERMINATE", "SIG_CONSTRAINTS_FAILURE"
+    rev = c.get("revoca")
+    if rev is not None and rev.stato == "error":
+        return ("TOTAL-FAILED", "REVOKED") if fi.marca_valida else ("INDETERMINATE", "REVOKED_NO_POE")
+    val = c.get("validita")
+    if val is not None and val.stato == "error":
+        if T("non ancora valido").lower() in val.dettaglio.lower():
+            return ("TOTAL-FAILED", "NOT_YET_VALID") if fi.marca_valida else ("INDETERMINATE", "NOT_YET_VALID")
+        return "INDETERMINATE", "OUT_OF_BOUNDS_NO_POE"
+    cat = c.get("catena")
+    if cat is not None and cat.stato in ("error", "warn"):
+        generico = cat.stato == "error" and T("non verificata").lower() in cat.dettaglio.lower()
+        return "INDETERMINATE", ("CERTIFICATE_CHAIN_GENERAL_FAILURE" if generico else "NO_CERTIFICATE_CHAIN_FOUND")
+    if c.get("validazione") is not None:
+        return "INDETERMINATE", "CERTIFICATE_CHAIN_GENERAL_FAILURE"
+    if c.get("uso_chiave") is not None and c["uso_chiave"].stato == "error":
+        return "INDETERMINATE", "CHAIN_CONSTRAINTS_FAILURE"
+    if val is not None and val.stato == "warn":
+        return "INDETERMINATE", "OUT_OF_BOUNDS_NO_POE"
+    if rev is None or rev.stato in ("warn", "none"):
+        return "INDETERMINATE", "TRY_LATER"            # revoca non verificata (server muti o controllo disattivato)
+    if c.get("algoritmi") is not None and c["algoritmi"].stato == "warn":
+        return "INDETERMINATE", "CRYPTO_CONSTRAINTS_FAILURE_NO_POE"
+    return "TOTAL-PASSED", ""
+
+
+def _qualifica(valore: str, indicazione: str) -> str:
+    """Qualificazione della firma come la esprime DSS (ETSI TS 119 172-4), tenendo conto dell'esito tecnico."""
+    base = {"QESig": "QESig", "QESeal": "QESeal", "AdESigQC": "AdESigQC", "AdESealQC": "AdESealQC", "UnknownQC": "UnknownQC",
+            "AdES": "AdESig", "NA": "notApplicable"}.get(valore, "Unknown")
+    if base == "notApplicable" or indicazione == "TOTAL-PASSED":
+        return base
+    if indicazione == "INDETERMINATE":
+        return "indeterminate" + base[0].upper() + base[1:]
+    return {"QESig": "notAdESbutQCwithQSCD", "QESeal": "notAdESbutQCwithQSCD", "AdESigQC": "notAdESbutQC",
+            "AdESealQC": "notAdESbutQC", "UnknownQC": "notAdESbutQC"}.get(base, "notAdES")
+
+
+def _requisito(lettera, testo, stato, dettaglio):
+    return Controllo(testo, stato, dettaglio, f"art32.{lettera}")
+
+
+def applica_convalida(fi: FirmaInfo):
+    """Requisiti eIDAS voce per voce, indicazione ETSI e qualificazione. Si chiama dopo combina_esito."""
+    c = controlli_per_codice(fi)
+    fi.indicazione, fi.sotto_indicazione = _indicazione_etsi(fi, c)
+    q = c.get("qualificazione")
+    valore = q.valore if q is not None else ""
+    fi.qualifica = _qualifica(valore, fi.indicazione)
+    fi.requisiti = []
+    if fi.tipo == "Marca temporale del documento" or not fi.cert_der:
+        fi.articolo = ""
+        fi.conclusione, fi.conclusione_stato = "", "none"
+        return
+    sigillo = valore in ("QESeal", "AdESealQC")
+    if valore in _QUALIFICATE:
+        fi.articolo = "40" if sigillo else "32"
+    elif valore in _CON_QC:
+        fi.articolo = "40 bis" if sigillo else "32 bis"
+    else:
+        fi.articolo = "26"
+    chi = T("creatore del sigillo") if sigillo else T("firmatario")
+    soggetto = dati_soggetto(fi.cert_der)
+    fi.pseudonimo = soggetto.get("pseudonimo", "")
+    R = fi.requisiti
+
+    def stato_di(*codici):
+        stati = [c[k].stato for k in codici if k in c]
+        return "error" if "error" in stati else "warn" if "warn" in stati else "ok"
+
+    def dettagli(*codici, solo_problemi=False):
+        return " · ".join(f"{c[k].nome}: {c[k].dettaglio}" for k in codici
+                          if k in c and (not solo_problemi or c[k].stato in ("error", "warn")))
+
+    # a) certificato qualificato al momento della firma (Allegato I)
+    if valore in _CON_QC:
+        R.append(_requisito("a", T("Certificato qualificato al momento della firma (Allegato I)"), "ok", q.dettaglio))
+    elif valore == "UnknownQC":
+        R.append(_requisito("a", T("Certificato qualificato al momento della firma (Allegato I)"), "warn", q.dettaglio))
+    else:
+        R.append(_requisito("a", T("Certificato qualificato al momento della firma (Allegato I)"), "error",
+                            q.dettaglio if q is not None else T("qualificazione non determinata")))
+    # b) rilasciato da un prestatore qualificato e valido al momento della firma
+    st = stato_di("catena", "validita", "revoca", "validazione")
+    tl = c.get("tl")
+    if valore in _CON_QC and tl is not None and tl.stato == "warn":
+        st = "warn" if st == "ok" else st
+    if valore not in _CON_QC and st == "ok":
+        st = "error"
+    if "revoca" in c and c["revoca"].stato == "none" and st == "ok":
+        st = "warn"                                    # revoca non verificata: la validita' non e' dimostrata
+    testo_b = dettagli("catena", "validita", "revoca", "validazione", solo_problemi=st != "ok") or dettagli("catena", "validita", "revoca")
+    if tl is not None:
+        testo_b = f"{tl.dettaglio} · {testo_b}" if testo_b else tl.dettaglio
+    R.append(_requisito("b", T("Rilasciato da un prestatore qualificato e valido al momento della firma"), st, testo_b))
+    # c) i dati di convalida corrispondono a quelli forniti a chi verifica (valore della firma, certificato, legame)
+    st = stato_di("integrita", "legame")
+    if "legame" in c and c["legame"].stato == "none" and st == "ok":
+        st = "warn"
+    R.append(_requisito("c", T("Dati per la convalida corrispondenti a quelli forniti"), st,
+                        dettagli("integrita", "legame") or T("non verificati")))
+    # d) insieme univoco di dati che rappresenta il firmatario
+    nome = " ".join(x for x in (soggetto.get("nome"), soggetto.get("cognome")) if x) or soggetto.get("cn", "")
+    parti = [x for x in (nome, soggetto.get("seriale"), soggetto.get("org"), soggetto.get("id_org")) if x]
+    if parti:
+        R.append(_requisito("d", T("Dati che identificano il {chi} forniti correttamente", chi=chi), "ok", " · ".join(parti)))
+    else:
+        R.append(_requisito("d", T("Dati che identificano il {chi} forniti correttamente", chi=chi), "error",
+                            T("il certificato non riporta dati identificativi del {chi}", chi=chi)))
+    # e) uso di uno pseudonimo indicato chiaramente
+    if fi.pseudonimo:
+        # la norma non vieta lo pseudonimo: chiede che chi verifica lo sappia. Lo si dice qui, accanto al nome e in una nota
+        R.append(_requisito("e", T("Uso di uno pseudonimo indicato chiaramente"), "ok",
+                            T("PSEUDONIMO «{p}»: il nome mostrato non è quello anagrafico del {chi}", p=fi.pseudonimo, chi=chi)))
+        marca_ps = T("pseudonimo")
+        if marca_ps not in fi.firmatario:
+            fi.firmatario = f"{fi.firmatario} ({marca_ps})"
+        nota = T("Il certificato usa uno pseudonimo («{p}»), non il nome anagrafico del {chi}", p=fi.pseudonimo, chi=chi)
+        if nota not in fi.note:
+            fi.note.append(nota)
+    else:
+        R.append(_requisito("e", T("Uso di uno pseudonimo indicato chiaramente"), "ok", T("nessuno pseudonimo nel certificato")))
+    # f) creata con un dispositivo per la creazione di una firma qualificata (solo art. 32 / 40)
+    disp = T("Creata con un dispositivo qualificato (QSCD)")
+    if valore in _QUALIFICATE:
+        R.append(_requisito("f", disp, "ok", q.dettaglio))
+    elif valore in _CON_QC:
+        R.append(_requisito("f", disp, "none", T("non richiesto per la firma avanzata con certificato qualificato (art. 32 bis): "
+                                                 "il dispositivo non è qualificato, quindi la firma non è qualificata")))
+    else:
+        R.append(_requisito("f", disp, "error", T("nessun dispositivo qualificato attestato dal certificato o dalla Trusted List")))
+    # g) integrita' dei dati firmati
+    R.append(_requisito("g", T("Integrità dei dati firmati"), stato_di("integrita", "modifiche", "copertura"),
+                        dettagli("integrita", "modifiche", "copertura")))
+    # h) requisiti della firma avanzata (art. 26) al momento della firma
+    st = stato_di("integrita", "legame", "uso_chiave", "algoritmi")
+    R.append(_requisito("h", T("Requisiti della firma avanzata (art. 26) al momento della firma"), st,
+                        dettagli("legame", "uso_chiave", "algoritmi", solo_problemi=st != "ok")
+                        or T("firma connessa unicamente al {chi} e ai dati, modifiche successive rilevabili", chi=chi)))
+    # par. 2: risultato corretto e problemi di sicurezza rilevati
+    problemi = []
+    if "algoritmi" in c and c["algoritmi"].stato == "warn":
+        problemi.append(c["algoritmi"].dettaglio)
+    if "revoca" in c and c["revoca"].stato in ("warn", "none"):
+        problemi.append(c["revoca"].dettaglio)
+    if "marca" in c and c["marca"].stato == "warn":
+        problemi.append(T("marca temporale: {msg}", msg=c["marca"].dettaglio))
+    if tl is not None and T("lista scaduta").lower() in tl.dettaglio.lower():
+        problemi.append(T("Trusted List AgID scaduta"))
+    if ARCHIVIO.tsl_meta.get("autenticita") == "non_autenticata":
+        problemi.append(T("Trusted List non confrontata con la LOTL della Commissione europea"))
+    R.append(_requisito("2", T("Problemi di sicurezza rilevati (par. 2)"), "warn" if problemi else "ok",
+                        " · ".join(problemi) if problemi else T("nessuno")))
+    # conclusione
+    obbligatori = [r for r in R if not (r.codice == "art32.f" and fi.articolo in ("32 bis", "40 bis"))]
+    errore = next((r for r in obbligatori if r.stato == "error"), None)
+    dubbio = next((r for r in obbligatori if r.stato == "warn"), None)
+    art = T("art. {n}", n=fi.articolo)
+    if fi.articolo == "26":
+        fi.conclusione_stato = "none" if fi.indicazione == "TOTAL-PASSED" else ("error" if fi.indicazione == "TOTAL-FAILED" else "warn")
+        fi.conclusione = T("Firma elettronica non qualificata: i requisiti dell'art. 32 non si applicano (firma avanzata, art. 26)")
+    elif errore is not None:
+        fi.conclusione_stato = "error"
+        fi.conclusione = T("Requisiti dell'{art} non soddisfatti: {motivo}", art=art, motivo=errore.nome)
+    elif dubbio is not None or fi.indicazione != "TOTAL-PASSED":
+        fi.conclusione_stato = "warn"
+        motivo = dubbio.nome if dubbio is not None else f"{fi.indicazione} {fi.sotto_indicazione}".strip()
+        fi.conclusione = T("Requisiti dell'{art} non dimostrabili per intero: {motivo}", art=art, motivo=motivo)
+    else:
+        fi.conclusione_stato = "ok"
+        fi.conclusione = {"32": T("Requisiti dell'art. 32 soddisfatti: firma elettronica qualificata convalidata"),
+                          "40": T("Requisiti dell'art. 40 soddisfatti: sigillo elettronico qualificato convalidato"),
+                          "32 bis": T("Requisiti dell'art. 32 bis soddisfatti: firma avanzata con certificato qualificato convalidata"),
+                          "40 bis": T("Requisiti dell'art. 40 bis soddisfatti: sigillo avanzato con certificato qualificato convalidato")
+                          }[fi.articolo]
+    # convalida rigorosa: l'esito principale non e' mai "Verificato" se la convalida ETSI non e' TOTAL-PASSED
+    if IMP["convalida_rigorosa"] and fi.stato == "ok" and fi.indicazione != "TOTAL-PASSED":
+        fi.stato = "warn"
+        fi.esito = T("Convalida rigorosa: esito {ind} ({sotto})", ind=fi.indicazione, sotto=fi.sotto_indicazione or "-")
 
 
 # ============================================================ MOTORE: CAdES
@@ -1816,6 +2094,7 @@ async def _analizza_signer(si, certs, payload, livello, tipo="Firma", formato="C
     if not valida:
         fi.esito = T("Verifica non eseguita (solo estrazione)")
         return fi
+    fi.valore_firma = si['signature'].native
     fi.integrita, fi.integrita_msg = verifica_integrita(si, cert, payload)
     fi.controlli.append(controllo_integrita(fi))
     fi.controlli.append(verifica_legame_certificato(si, cert))
@@ -1993,6 +2272,7 @@ async def _firma_pdf(sig, valida=True) -> FirmaInfo:
     sd = sig.signed_data
     certs = certificati_da_sd(sd)
     si = sd['signer_infos'][0]
+    fi.valore_firma = si['signature'].native
     fi.algo_hash, fi.algo_firma = algoritmi(si)
     st, marca = estrai_tempi(si)
     if is_ts:
@@ -2352,6 +2632,12 @@ async def analizza_xml(ris: RisultatoDoc, valida: bool = True):
             continue
         cert, legame = _certificato_xades(firma, certs)
         popola_da_cert(fi, cert)
+        sv = firma.find(_DS + "SignatureValue")
+        if sv is not None and sv.text:
+            try:
+                fi.valore_firma = base64.b64decode("".join(sv.text.split()))
+            except Exception:
+                pass
         sm = firma.find(_DS + "SignedInfo/" + _DS + "SignatureMethod")
         rm = firma.find(_DS + "SignedInfo/" + _DS + "Reference/" + _DS + "DigestMethod")
         fi.algo_firma = (sm.get("Algorithm", "").rsplit("#", 1)[-1] if sm is not None else "")
@@ -2466,9 +2752,15 @@ def report_testuale(r: RisultatoDoc) -> str:
               f"{T('Esito')}: {etichetta_firma(f)} - {f.esito}", f"{T('Controlli')}:"]
         simboli = {"ok": "[OK]", "warn": "[!!]", "error": "[KO]", "none": "[--]"}
         L += [f"  {simboli[c.stato]} {c.nome}: {c.dettaglio}" for c in f.controlli]
+        if f.indicazione:
+            L.append(T("Esito ETSI EN 319 102-1: {ind}", ind=f.indicazione) + (f" / {f.sotto_indicazione}" if f.sotto_indicazione else "")
+                     + " · " + T("qualificazione: {q}", q=f.qualifica))
+        if f.requisiti:
+            L.append(T("Convalida eIDAS (art. {n})", n=f.articolo) + f": {f.conclusione}")
+            L += [f"  {simboli[r.stato]} {r.codice.replace('art32.', '')}) {r.nome}: {r.dettaglio}" for r in f.requisiti]
         L += [f"{T('Nota')}: {n}" for n in f.note]
     L += ["", T("Verifica eseguita il {data} con {app}", data=fmt_dt(datetime.datetime.now().astimezone()), app=f"{APP_NAME} {APP_VERSION}"),
-          f"{ARCHIVIO.tsl_descrizione}"]
+          f"{ARCHIVIO.tsl_descrizione}", AVVERTENZA_CONVALIDA]
     return "\n".join(L)
 
 
@@ -2479,12 +2771,13 @@ def esporta_csv(risultati: List[RisultatoDoc], path: str):
                                    "Estrazione", "Documento estratto", "N. firme", "Tipo", "Firmatario", "Identificativo",
                                    "Organizzazione", "Data firma", "Ora firma", "Fonte data", "Marca temporale", "Marca valida",
                                    "Cert. valido dal", "Cert. valido al", "Emittente", "Integrità", "Qualificazione eIDAS",
-                                   "Esito firma", "Controlli")])
+                                   "Esito firma", "Controlli", "Esito ETSI", "Sotto-indicazione ETSI", "Qualificazione ETSI",
+                                   "Articolo eIDAS", "Convalida eIDAS", "Requisiti eIDAS")])
         for r in risultati:
             base = [r.nome, r.percorso, r.formato, r.dimensione, r.sha256, etichetta_doc(r), r.esito,
                     ETICHETTA_ESTRAZIONE[r.estr_esito] if r.estr_esito else "", r.estr_dettaglio, len(r.firme)]
             if not r.firme:
-                w.writerow(base + [""] * 16)
+                w.writerow(base + [""] * 22)
             for fi in r.firme:
                 qualif = next((c.dettaglio for c in fi.controlli if c.codice == "qualificazione"), "")
                 w.writerow(base + [T(fi.tipo), fi.firmatario, fi.identificativo, fi.organizzazione, fmt_data(fi.data_firma),
@@ -2494,10 +2787,32 @@ def esporta_csv(risultati: List[RisultatoDoc], path: str):
                                    fmt_data(fi.valido_dal), fmt_data(fi.valido_al), fi.emittente,
                                    {True: T("verificata"), False: T("NON valida"), None: T("non verificabile")}[fi.integrita],
                                    qualif, f"{etichetta_firma(fi)} - {fi.esito}",
-                                   " | ".join(f"{c.nome}: {c.dettaglio}" for c in fi.controlli)])
+                                   " | ".join(f"{c.nome}: {c.dettaglio}" for c in fi.controlli),
+                                   fi.indicazione, fi.sotto_indicazione, fi.qualifica, fi.articolo, fi.conclusione,
+                                   " | ".join(f"{r.codice.replace('art32.', '')}) {STATO_CONTROLLO[r.stato]}: {r.nome}" for r in fi.requisiti)])
 
 
-def esporta_html(risultati: List[RisultatoDoc], path: str):
+AVVERTENZA_CONVALIDA = T("Convalida tecnica eseguita secondo i requisiti dell'art. 32 (e 32 bis, 40) del Regolamento (UE) 910/2014 "
+                          "e le norme ETSI EN 319 102-1 / TS 119 172-4. P7MReader non è un servizio di convalida qualificato "
+                          "(art. 33): quello può offrirlo solo un prestatore di servizi fiduciari qualificato.")
+
+
+def _html_convalida(fi, colori_testo, simbolo) -> str:
+    if not fi.indicazione:
+        return ""
+    e = html.escape
+    etsi = T("Esito ETSI EN 319 102-1: {ind}", ind=fi.indicazione) + (f" / {fi.sotto_indicazione}" if fi.sotto_indicazione else "") \
+        + " · " + T("qualificazione: {q}", q=fi.qualifica)
+    if not fi.requisiti:
+        return f"<p><small>{e(etsi)}</small></p>"
+    voci = "".join(f"<li><span aria-hidden='true' style='color:{colori_testo[r.stato]};font-weight:700'>{simbolo[r.stato]}</span> "
+                   f"<span class='sr'>{e(STATO_CONTROLLO[r.stato])}: </span>{e(r.codice.replace('art32.', ''))}) {e(r.nome)}: {e(r.dettaglio)}</li>"
+                   for r in fi.requisiti)
+    return (f"<p style='margin:8px 0 0'><b style='color:{colori_testo[fi.conclusione_stato]}'>"
+            f"{e(T('Convalida eIDAS (art. {n})', n=fi.articolo))}: {e(fi.conclusione)}</b><br><small>{e(etsi)}</small></p><ul>{voci}</ul>")
+
+
+def html_rapporto(risultati: List[RisultatoDoc]) -> str:
     colori = {"ok": "#11714D", "warn": "#E8A317", "error": "#B92C49", "none": "#5F6376"}
     testo_badge = {"ok": "#fff", "warn": "#101828", "error": "#fff", "none": "#fff"}     # contrasto >= 4.5:1
     colori_testo = {"ok": "#11714D", "warn": "#8A5800", "error": "#B92C49", "none": "#5F6376"}
@@ -2519,7 +2834,7 @@ def esporta_html(risultati: List[RisultatoDoc], path: str):
                          f"<td>{e(fmt_dt(fi.data_firma))}<br><small>{e(fi.fonte_data)}</small></td>"
                          f"<td>{e(fi.emittente)}<br><small>{e(T('valido'))} {e(fmt_data(fi.valido_dal))} → {e(fmt_data(fi.valido_al))}</small></td>"
                          f"<td><span class='b' style='background:{colori[fi.stato]};color:{testo_badge[fi.stato]}'>{e(etichetta_firma(fi))}</span> "
-                         f"{e(fi.esito)}<ul>{controlli}</ul></td></tr>")
+                         f"{e(fi.esito)}<ul>{controlli}</ul>{_html_convalida(fi, colori_testo, simbolo)}</td></tr>")
     ora = fmt_dt(datetime.datetime.now().astimezone())
     titolo = T("Report di verifica firme")
     doc = f"""<!doctype html><html lang="{LINGUA}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{e(titolo)}</title>
@@ -2535,9 +2850,270 @@ th[scope=row]{{font-weight:400;background:#f6f8fb}}caption{{text-align:left;padd
 <span class='k' style='color:{colori_testo["warn"]}'>{e(T("Attenzione"))}: {tot['warn'] + tot['none']}</span><span class='k' style='color:{colori_testo["error"]}'>{e(T("Non validi"))}: {tot['error']}</span></p>
 <table><caption>{e(titolo)}</caption><thead><tr><th scope='col'>{e(T("Stato"))}</th><th scope='col'>{e(T("Documento / firmatario"))}</th>
 <th scope='col'>{e(T("Data e ora firma"))}</th><th scope='col'>{e(T("Emittente"))}</th><th scope='col'>{e(T("Esito e controlli"))}</th></tr></thead>
-<tbody>{''.join(righe)}</tbody></table></main></body></html>"""
+<tbody>{''.join(righe)}</tbody></table><p><small>{e(AVVERTENZA_CONVALIDA)}</small></p></main></body></html>"""
+    return doc
+
+
+def esporta_html(risultati: List[RisultatoDoc], path: str):
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(doc)
+        f.write(html_rapporto(risultati))
+
+
+# ============================================================ RAPPORTO DI CONVALIDA ETSI (TS 119 102-2) E SUA FIRMA
+# Formato XML del rapporto: ETSI TS 119 102-2 v1.4.1 (schema http://uri.etsi.org/19102/v1.4.1#), URI delle indicazioni
+# come in ETSI EN 319 102-1 e nella libreria DSS della Commissione europea. Il rapporto si puo' firmare (XAdES, firma XML
+# racchiusa nel rapporto, come prevede lo schema) e accompagnare con una versione PDF firmata (PAdES) con un certificato
+# dell'utente in un file PKCS#12 (.p12 / .pfx). E' la firma di chi ha eseguito la convalida, non quella di un prestatore
+# qualificato: il rapporto resta una convalida tecnica (vedi AVVERTENZA_CONVALIDA).
+NS_VR = "http://uri.etsi.org/19102/v1.4.1#"
+NS_DS = "http://www.w3.org/2000/09/xmldsig#"
+NS_XADES = "http://uri.etsi.org/01903/v1.3.2#"
+NS_TSL = "http://uri.etsi.org/02231/v2#"
+_URI_SHA256 = "http://www.w3.org/2001/04/xmlenc#sha256"
+_URI_EXC_C14N = "http://www.w3.org/2001/10/xml-exc-c14n#"
+_URI_ENVELOPED = "http://www.w3.org/2000/09/xmldsig#enveloped-signature"
+_URI_INDICAZIONE = {"TOTAL-PASSED": "urn:etsi:019102:mainindication:total-passed",
+                    "TOTAL-FAILED": "urn:etsi:019102:mainindication:total-failed",
+                    "INDETERMINATE": "urn:etsi:019102:mainindication:indeterminate"}
+_URI_ESITO_VINCOLO = {"ok": "urn:etsi:019102:mainindication:passed", "error": "urn:etsi:019102:mainindication:failed",
+                      "warn": "urn:etsi:019102:mainindication:indeterminate"}
+
+
+def _iso(dt: Optional[datetime.datetime]) -> str:
+    dt = dt or datetime.datetime.now(datetime.timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _el(padre, ns, nome, testo=None, **attributi):
+    e = etree.SubElement(padre, f"{{{ns}}}{nome}", {k: str(v) for k, v in attributi.items()})
+    if testo is not None:
+        e.text = str(testo)
+    return e
+
+
+def _digest_alg_value(padre, nome, dati: bytes, ns=NS_VR):
+    d = _el(padre, ns, nome)
+    _el(d, NS_DS, "DigestMethod", Algorithm=_URI_SHA256)
+    _el(d, NS_DS, "DigestValue", base64.b64encode(hashlib.sha256(dati).digest()).decode())
+    return d
+
+
+def firme_convalidate(risultati: List[RisultatoDoc]) -> List[Tuple[RisultatoDoc, FirmaInfo]]:
+    return [(r, fi) for r in risultati for fi in r.firme if fi.indicazione]
+
+
+def rapporto_etsi(risultati: List[RisultatoDoc], firma=None) -> bytes:
+    """XML del rapporto di convalida ETSI TS 119 102-2 per tutte le firme convalidate.
+    firma: (chiave privata, certificato, altri certificati) di cryptography per firmarlo (XAdES racchiusa), oppure None."""
+    coppie = firme_convalidate(risultati)
+    if not coppie:
+        raise ValueError(T("nessuna firma convalidata da mettere nel rapporto"))
+    radice = etree.Element(f"{{{NS_VR}}}ValidationReport", nsmap={"vr": NS_VR, "ds": NS_DS, "XAdES": NS_XADES, "tsl": NS_TSL})
+    oggetti, ora = {}, _iso(None)
+
+    def oggetto_cert(der: bytes) -> str:
+        vid = "C-" + hashlib.sha256(der).hexdigest()[:16]
+        oggetti.setdefault(vid, ("urn:etsi:019102:validationObject:certificate", [("base64", base64.b64encode(der).decode())]))
+        return vid
+
+    for n, (r, fi) in enumerate(coppie, 1):
+        svr = _el(radice, NS_VR, "SignatureValidationReport")
+        if fi.valore_firma:
+            sid = _el(svr, NS_VR, "SignatureIdentifier", id=f"S-{n}")
+            _digest_alg_value(sid, "DigestAlgAndValue", fi.valore_firma)
+            _el(sid, NS_VR, "HashOnly", "false")
+            _el(sid, NS_VR, "DocHashOnly", "false")
+        # ogni controllo e ogni requisito eIDAS come vincolo di convalida valutato
+        vcer = _el(svr, NS_VR, "ValidationConstraintsEvaluationReport")
+        nomi = _per_nome()
+        for c in fi.controlli + fi.requisiti:
+            codice = c.codice or nomi.get(c.nome, "altro")
+            uri = (f"urn:p7mreader:eidas:{codice.replace('art32.', 'art32:')}" if codice.startswith("art32.")
+                   else f"urn:p7mreader:controllo:{codice}")
+            vc = _el(vcer, NS_VR, "ValidationConstraint")
+            _el(vc, NS_VR, "ValidationConstraintIdentifier", uri)
+            par = _el(vc, NS_VR, "ValidationConstraintParameter")
+            _el(par, NS_VR, "Type", "urn:p7mreader:dettaglio")
+            _el(par, NS_VR, "Value", f"{c.nome}: {c.dettaglio}")
+            st = _el(vc, NS_VR, "ConstraintStatus")
+            _el(st, NS_VR, "Status", "urn:etsi:019102:constraintStatus:applied")
+            if c.stato in _URI_ESITO_VINCOLO:
+                vs = _el(vc, NS_VR, "ValidationStatus")
+                _el(vs, NS_VR, "MainIndication", _URI_ESITO_VINCOLO[c.stato])
+        vti = _el(svr, NS_VR, "ValidationTimeInfo")
+        _el(vti, NS_VR, "ValidationTime", ora)
+        poe = _el(vti, NS_VR, "BestSignatureTime")
+        _el(poe, NS_VR, "POETime", _iso(fi.marca_temporale) if fi.marca_valida and fi.marca_temporale else ora)
+        _el(poe, NS_VR, "TypeOfProof", "urn:etsi:019102:poetype:validation")
+        if fi.formato in ("PAdES", "XAdES") and r.sha256:
+            did = f"D-{n}"
+            oggetti[did] = ("urn:etsi:019102:validationObject:signedData",
+                            [("DigestAlgAndValue", bytes.fromhex(r.sha256)), ("URI", urllib.parse.quote(r.nome))])
+            sdoc = _el(svr, NS_VR, "SignersDocument")
+            d = _el(sdoc, NS_VR, "DigestAlgAndValue")
+            _el(d, NS_DS, "DigestMethod", Algorithm=_URI_SHA256)
+            _el(d, NS_DS, "DigestValue", base64.b64encode(bytes.fromhex(r.sha256)).decode())
+            _el(sdoc, NS_VR, "SignersDocumentRepresentation", VOReference=did)
+        if fi.data_firma and fi.fonte_data != T("Data /M del dizionario di firma PDF"):
+            sa = _el(svr, NS_VR, "SignatureAttributes")
+            stime = _el(sa, NS_VR, "SigningTime", Signed="true")
+            _el(stime, NS_VR, "Time", _iso(fi.data_firma))
+        if fi.cert_der:
+            si = _el(svr, NS_VR, "SignerInformation", Pseudonym="true" if fi.pseudonimo else "false")
+            _el(si, NS_VR, "SignerCertificate", VOReference=oggetto_cert(fi.cert_der))
+            _el(si, NS_VR, "Signer", fi.firmatario)
+        if fi.qualifica:
+            sq = _el(svr, NS_VR, "SignatureQuality")
+            _el(sq, NS_VR, "SignatureQualityInformation", f"urn:cef:dss:signatureQualification:{fi.qualifica}")
+        proc = _el(svr, NS_VR, "SignatureValidationProcess")
+        _el(proc, NS_VR, "SignatureValidationProcessID",
+            "urn:etsi:019102:validationprocess:" + ("LTVM" if fi.marca_valida else "Basic"))
+        _el(proc, NS_VR, "OtherInformation", f"{APP_NAME} {APP_VERSION} · {ARCHIVIO.tsl_descrizione}")
+        stato = _el(svr, NS_VR, "SignatureValidationStatus")
+        _el(stato, NS_VR, "MainIndication", _URI_INDICAZIONE[fi.indicazione])
+        if fi.sotto_indicazione:
+            _el(stato, NS_VR, "SubIndication", f"urn:etsi:019102:subindication:{fi.sotto_indicazione}")
+        avrd = _el(stato, NS_VR, "AssociatedValidationReportData")
+        if fi.cert_der:
+            catena = _el(avrd, NS_VR, "CertificateChain")
+            _el(catena, NS_VR, "SigningCertificate", VOReference=oggetto_cert(fi.cert_der))
+        extra = _el(avrd, NS_VR, "AdditionalValidationReportData")
+        for tipo, valore in (("urn:p7mreader:documento", r.nome), ("urn:p7mreader:esito", f"{etichetta_firma(fi)} - {fi.esito}"),
+                             ("urn:p7mreader:eidas:articolo", fi.articolo), ("urn:p7mreader:eidas:conclusione", fi.conclusione)):
+            if valore:
+                rd = _el(extra, NS_VR, "ReportData")
+                _el(rd, NS_VR, "Type", tipo)
+                _el(rd, NS_VR, "Value", valore)
+    vo_lista = _el(radice, NS_VR, "SignatureValidationObjects")
+    for vid, (tipo, rappresentazioni) in oggetti.items():
+        vo = _el(vo_lista, NS_VR, "ValidationObject", id=vid)
+        _el(vo, NS_VR, "ObjectType", tipo)
+        rap = _el(vo, NS_VR, "ValidationObjectRepresentation")
+        for genere, valore in rappresentazioni:
+            if genere == "DigestAlgAndValue":
+                d = _el(rap, NS_VR, "DigestAlgAndValue")
+                _el(d, NS_DS, "DigestMethod", Algorithm=_URI_SHA256)
+                _el(d, NS_DS, "DigestValue", base64.b64encode(valore).decode())
+            else:
+                _el(rap, NS_VR, genere, valore)
+    validatore = _el(radice, NS_VR, "SignatureValidator")
+    did = _el(validatore, NS_VR, "DigitalId")
+    if firma is not None:
+        _el(did, NS_TSL, "X509Certificate", base64.b64encode(firma[1].public_bytes(serialization.Encoding.DER)).decode())
+    else:
+        _el(did, NS_TSL, "X509SubjectName", f"CN={APP_NAME} {APP_VERSION}")
+    _el(validatore, NS_VR, "OtherInformation", AVVERTENZA_CONVALIDA)
+    if firma is not None:
+        _firma_xades_racchiusa(radice, *firma)
+    return etree.tostring(radice, xml_declaration=True, encoding="UTF-8")
+
+
+def _c14n_exc(el) -> bytes:
+    return etree.tostring(el, method="c14n", exclusive=True, with_comments=False)
+
+
+def _firma_xades_racchiusa(radice, chiave, cert, altri=()):
+    """Firma XAdES-BES racchiusa (enveloped) dell'intero documento: SHA-256, canonicalizzazione esclusiva."""
+    from cryptography import x509 as cx509
+    from cryptography.hazmat.primitives.asymmetric import rsa, utils as asym_utils
+    impronta_doc = hashlib.sha256(_c14n_exc(radice)).digest()     # prima di inserire la firma (= trasformazione enveloped)
+    if isinstance(chiave, rsa.RSAPrivateKey):
+        alg = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+    elif isinstance(chiave, ec.EllipticCurvePrivateKey):
+        alg = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"
+    else:
+        raise ValueError(T("tipo di chiave non supportato per la firma del rapporto (servono RSA o ECDSA)"))
+    der = cert.public_bytes(serialization.Encoding.DER)
+    sig = _el(radice, NS_DS, "Signature", Id="firma-rapporto")
+    si = _el(sig, NS_DS, "SignedInfo")
+    _el(si, NS_DS, "CanonicalizationMethod", Algorithm=_URI_EXC_C14N)
+    _el(si, NS_DS, "SignatureMethod", Algorithm=alg)
+    ref = _el(si, NS_DS, "Reference", Id="riferimento-rapporto", URI="")
+    tr = _el(ref, NS_DS, "Transforms")
+    _el(tr, NS_DS, "Transform", Algorithm=_URI_ENVELOPED)
+    _el(tr, NS_DS, "Transform", Algorithm=_URI_EXC_C14N)
+    _el(ref, NS_DS, "DigestMethod", Algorithm=_URI_SHA256)
+    _el(ref, NS_DS, "DigestValue", base64.b64encode(impronta_doc).decode())
+    ref_prop = _el(si, NS_DS, "Reference", Type="http://uri.etsi.org/01903#SignedProperties", URI="#proprieta-firmate")
+    tr = _el(ref_prop, NS_DS, "Transforms")
+    _el(tr, NS_DS, "Transform", Algorithm=_URI_EXC_C14N)
+    _el(ref_prop, NS_DS, "DigestMethod", Algorithm=_URI_SHA256)
+    valore_prop = _el(ref_prop, NS_DS, "DigestValue")
+    sv = _el(sig, NS_DS, "SignatureValue")
+    ki = _el(sig, NS_DS, "KeyInfo")
+    xd = _el(ki, NS_DS, "X509Data")
+    for c in [cert, *altri]:
+        _el(xd, NS_DS, "X509Certificate", base64.b64encode(c.public_bytes(serialization.Encoding.DER)).decode())
+    obj = _el(sig, NS_DS, "Object")
+    qp = _el(obj, NS_XADES, "QualifyingProperties", Target="#firma-rapporto")
+    sp = _el(qp, NS_XADES, "SignedProperties", Id="proprieta-firmate")
+    ssp = _el(sp, NS_XADES, "SignedSignatureProperties")
+    _el(ssp, NS_XADES, "SigningTime", _iso(None))
+    sc = _el(ssp, NS_XADES, "SigningCertificate")
+    cid = _el(sc, NS_XADES, "Cert")
+    _digest_alg_value(cid, "CertDigest", der, ns=NS_XADES)
+    iss = _el(cid, NS_XADES, "IssuerSerial")
+    _el(iss, NS_DS, "X509IssuerName", cert.issuer.rfc4514_string())
+    _el(iss, NS_DS, "X509SerialNumber", cert.serial_number)
+    valore_prop.text = base64.b64encode(hashlib.sha256(_c14n_exc(sp)).digest()).decode()
+    firmato = _c14n_exc(si)
+    if alg.endswith("rsa-sha256"):
+        grezza = chiave.sign(firmato, padding.PKCS1v15(), hashes.SHA256())
+    else:
+        r_, s_ = asym_utils.decode_dss_signature(chiave.sign(firmato, ec.ECDSA(hashes.SHA256())))
+        lung = (chiave.curve.key_size + 7) // 8
+        grezza = r_.to_bytes(lung, "big") + s_.to_bytes(lung, "big")     # XML-DSig vuole r||s, non DER
+    sv.text = base64.b64encode(grezza).decode()
+    del cx509
+
+
+def carica_pkcs12(percorso: str, password: str):
+    """-> (chiave, certificato, altri certificati) da un file .p12 / .pfx."""
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    with open(percorso, "rb") as f:
+        dati = f.read()
+    try:
+        chiave, cert, altri = pkcs12.load_key_and_certificates(dati, password.encode("utf-8") if password else None)
+    except ValueError:
+        raise ValueError(T("password errata o file PKCS#12 non valido"))
+    if chiave is None or cert is None:
+        raise ValueError(T("il file non contiene una chiave privata con il suo certificato"))
+    return chiave, cert, list(altri or [])
+
+
+def pdf_da_html(html_testo: str) -> bytes:
+    """Versione PDF (A4) del rapporto HTML, con il motore di stampa di Qt."""
+    from PyQt6.QtGui import QTextDocument, QPdfWriter, QPageSize, QPageLayout
+    from PyQt6.QtCore import QBuffer, QIODevice, QMarginsF
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    scrittore = QPdfWriter(buf)
+    scrittore.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    scrittore.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Unit.Millimeter)
+    scrittore.setResolution(96)
+    scrittore.setTitle(T("Rapporto di convalida"))
+    scrittore.setCreator(f"{APP_NAME} {APP_VERSION}")
+    doc = QTextDocument()
+    doc.setHtml(html_testo)
+    doc.print(scrittore)
+    del scrittore
+    buf.close()
+    return bytes(buf.data())
+
+
+def firma_pdf_pkcs12(pdf: bytes, percorso_p12: str, password: str) -> bytes:
+    """Firma PAdES (PAdES-B-B) del PDF con il certificato del file PKCS#12."""
+    from pyhanko.sign import signers, fields
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    firmatario = signers.SimpleSigner.load_pkcs12(percorso_p12, passphrase=password.encode("utf-8") if password else None)
+    if firmatario is None:
+        raise ValueError(T("password errata o file PKCS#12 non valido"))
+    meta = signers.PdfSignatureMetadata(field_name="P7MReader", reason=T("Rapporto di convalida firme"),
+                                        subfilter=fields.SigSeedSubFilter.PADES)
+    out = signers.sign_pdf(IncrementalPdfFileWriter(io.BytesIO(pdf), strict=False), meta, signer=firmatario)
+    return out.getvalue()
 
 
 def descrivi_certificato(der: bytes) -> str:
@@ -3254,6 +3830,9 @@ class PannelloDettaglio(QWidget):
             colonne.addLayout(self._blocco(T("FIRMATARIO E CERTIFICATO"), self._html_firma(fi)), 4)
         colonne.addLayout(self._blocco(T("DOCUMENTO"), self._html_doc(ris)), 4)
         lay.addLayout(colonne)
+        if fi is not None and fi.requisiti:
+            lay.addLayout(self._blocco(T("CONVALIDA eIDAS (ART. {n})", n=fi.articolo), self._html_requisiti(fi),
+                                       self._testo_requisiti(fi)))
         azioni = QHBoxLayout()
         azioni.setSpacing(6)
 
@@ -3309,6 +3888,27 @@ class PannelloDettaglio(QWidget):
         return f"<table cellspacing='0' cellpadding='0'>{r}</table>"
 
     @staticmethod
+    def _riga_etsi(fi):
+        return T("Esito ETSI EN 319 102-1: {ind}", ind=fi.indicazione) + (f" / {fi.sotto_indicazione}" if fi.sotto_indicazione else "") \
+            + " · " + T("qualificazione: {q}", q=fi.qualifica)
+
+    @staticmethod
+    def _testo_requisiti(fi):
+        return ". ".join([fi.conclusione, PannelloDettaglio._riga_etsi(fi)]
+                         + [f"{STATO_CONTROLLO[r.stato]}: {r.nome}, {r.dettaglio}" for r in fi.requisiti])
+
+    @staticmethod
+    def _html_requisiti(fi):
+        lettere = {f"art32.{x}": f"{x})" for x in "abcdefgh"} | {"art32.2": T("par. 2")}
+        r = "".join(f"<tr><td style='color:{C[q.stato]};font-weight:700;padding:1px 8px 3px 0'>{SIMBOLO[q.stato]}</td>"
+                    f"<td style='color:{C['tenue']};padding:1px 8px 3px 0;white-space:nowrap'>{html.escape(lettere.get(q.codice, ''))}</td>"
+                    f"<td style='padding:1px 0 3px 0'><b>{html.escape(q.nome)}</b> "
+                    f"<span style='color:{C['attenuato']}'>{html.escape(q.dettaglio)}</span></td></tr>" for q in fi.requisiti)
+        return (f"<p style='margin:0 0 4px 0'><b style='color:{C[fi.conclusione_stato]}'>{html.escape(fi.conclusione)}</b><br>"
+                f"<span style='color:{C['attenuato']}'>{html.escape(PannelloDettaglio._riga_etsi(fi))}</span></p>"
+                f"<table cellspacing='0' cellpadding='0'>{r}</table>")
+
+    @staticmethod
     def _kv(coppie):
         r = "".join(f"<tr><td style='color:{C['tenue']};padding:1px 10px 3px 0;white-space:nowrap'>{html.escape(k)}</td>"
                     f"<td style='padding:1px 0 3px 0'>{html.escape(str(v))}</td></tr>" for k, v in coppie if v)
@@ -3316,7 +3916,8 @@ class PannelloDettaglio(QWidget):
 
     def _html_firma(self, f):
         return self._kv([(T("Tipo"), T(f.tipo) + (" · " + T("busta livello {n}", n=f.livello + 1) if f.livello else "")),
-                         (T("Firmatario"), f.firmatario), (T("Identificativo"), f.identificativo), (T("Organizzazione"), f.organizzazione),
+                         (T("Firmatario"), f.firmatario), (T("Pseudonimo"), f.pseudonimo),
+                         (T("Identificativo"), f.identificativo), (T("Organizzazione"), f.organizzazione),
                          (T("Data di firma"), fmt_dt(f.data_firma) if f.data_firma else T("non presente")), (T("Fonte della data"), f.fonte_data),
                          (T("Data /M del PDF"), fmt_dt(f.data_pdf_m) if f.data_pdf_m else ""),
                          (T("Marca temporale"), fmt_dt(f.marca_temporale) if f.marca_temporale else ""), ("TSA", f.marca_tsa),
@@ -3402,10 +4003,14 @@ class PannelloLotto(QWidget):
         b_cart = pulsante(T("Apri cartella…"), "cartella", None, T("Scegli una cartella intera (Ctrl+Maiusc+O)"))
         b_file.clicked.connect(self.scegli_file)
         b_cart.clicked.connect(self.scegli_cartella)
-        self.b_report = pulsante(T("Report"), "tabella", None, T("Esporta i risultati in CSV (Excel) o in una pagina HTML"))
+        self.b_report = pulsante(T("Report"), "tabella", None,
+                                 T("Esporta i risultati in CSV (Excel), HTML o nel rapporto di convalida ETSI, anche firmato"))
         m = QMenu(self)
         m.addAction(T("Esporta CSV…"), lambda: self._salva_report(".csv"))
         m.addAction(T("Esporta HTML…"), lambda: self._salva_report(".html"))
+        m.addSeparator()
+        m.addAction(T("Rapporto di convalida ETSI (XML)…"), lambda: self._salva_etsi(False))
+        m.addAction(T("Rapporto di convalida firmato (XML + PDF)…"), lambda: self._salva_etsi(True))
         self.b_report.setMenu(m)
         self.b_svuota = pulsante(T("Svuota"), "cestino", "pericolo", T("Toglie tutte le righe dalla tabella (i file non vengono toccati)"))
         self.b_svuota.clicked.connect(self.svuota)
@@ -3950,6 +4555,114 @@ class PannelloLotto(QWidget):
             avviso(self, "Errore", T("Salvataggio non riuscito: {errore}", errore=e), "error")
 
 
+    def _salva_etsi(self, firmato: bool):
+        if not firme_convalidate(self.risultati):
+            avviso(self, "Rapporto di convalida", T("Nessuna firma convalidata: verifica prima i documenti."), "info")
+            return
+        credenziali = None
+        if firmato:
+            d = DialogoFirmaRapporto(self)
+            if d.exec() != QDialog.DialogCode.Accepted:
+                return
+            credenziali = d.credenziali
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        p, _ = QFileDialog.getSaveFileName(self, T("Salva rapporto di convalida"), f"Rapporto_convalida_{ts}.xml",
+                                           T("Rapporto ETSI TS 119 102-2 (*.xml)"))
+        if not p:
+            return
+        if not p.lower().endswith(".xml"):
+            p += ".xml"
+        try:
+            firma = carica_pkcs12(*credenziali) if credenziali else None
+            with open(p, "wb") as f:
+                f.write(rapporto_etsi(self.risultati, firma))
+            salvati = [p]
+            if credenziali:
+                pdf = os.path.splitext(p)[0] + ".pdf"
+                with open(pdf, "wb") as f:
+                    f.write(firma_pdf_pkcs12(pdf_da_html(html_rapporto(self.risultati)), *credenziali))
+                salvati.append(pdf)
+            self.messaggio.emit(T("Rapporto di convalida salvato"))
+            mostra_in_cartella(p)
+            if credenziali:
+                avviso(self, "Rapporto di convalida", T("Rapporto firmato salvato:\n{file}\n\nLa firma è la tua (convalida tecnica), "
+                                                        "non quella di un prestatore qualificato.", file="\n".join(salvati)), "info")
+        except PermissionError:
+            avviso(self, "Errore permessi", T("Non hai i permessi per scrivere in questa posizione."), "error")
+        except Exception as e:
+            log_errore("rapporto ETSI\n" + traceback.format_exc())
+            avviso(self, "Errore", T("Salvataggio non riuscito: {errore}", errore=e), "error")
+
+
+class DialogoFirmaRapporto(QDialog):
+    """Certificato con cui firmare il rapporto: file PKCS#12 (.p12 / .pfx) e sua password (mai salvata)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle(T("Firma del rapporto di convalida"))
+        self.setMinimumWidth(560)
+        self.credenziali = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 22, 24, 20)
+        lay.setSpacing(10)
+        lay.addWidget(etichetta(T("Firma del rapporto di convalida"), "titoloMedio"))
+        lay.addWidget(etichetta(T("Il rapporto XML (ETSI TS 119 102-2) riceve una firma XAdES e la sua versione PDF una firma PAdES, "
+                                  "con il certificato del file scelto. Chiunque potrà verificare che il rapporto non è stato "
+                                  "modificato. È la tua firma: il rapporto resta una convalida tecnica, non quella di un "
+                                  "servizio qualificato (art. 33 eIDAS)."), "attenuato", True))
+        r = QHBoxLayout()
+        self.file = QLineEdit(IMP["p12_rapporto"])
+        self.file.setPlaceholderText(T("File del certificato (.p12 / .pfx)"))
+        accessibile(self.file, T("File del certificato (.p12 / .pfx)"))
+        b = pulsante(T("Sfoglia…"), "cartella", None, nome_accessibile=T("Sfoglia file del certificato"))
+        b.clicked.connect(self._sfoglia)
+        r.addWidget(self.file, 1)
+        r.addWidget(b)
+        lay.addLayout(r)
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setPlaceholderText(T("Password del file (non viene salvata)"))
+        accessibile(self.password, T("Password del file del certificato"), T("Non viene salvata"))
+        lay.addWidget(self.password)
+        self.errore = etichetta("", None, True)
+        self.errore.setStyleSheet(f"color:{C['error']}")
+        lay.addWidget(self.errore)
+        riga = QHBoxLayout()
+        riga.addStretch()
+        ann = pulsante(T("Annulla"), None, "fantasma")
+        ann.clicked.connect(self.reject)
+        ok = pulsante(T("Firma e salva…"), "certificato", "primario")
+        ok.setAutoDefault(True)
+        ok.setDefault(True)
+        ok.clicked.connect(self._conferma)
+        riga.addWidget(ann)
+        riga.addWidget(ok)
+        lay.addLayout(riga)
+        (self.password if self.file.text() else self.file).setFocus()
+
+    def _sfoglia(self):
+        p, _ = QFileDialog.getOpenFileName(self, T("File del certificato"), os.path.dirname(self.file.text()),
+                                           T("Certificato con chiave privata (*.p12 *.pfx)"))
+        if p:
+            self.file.setText(p)
+            self.password.setFocus()
+
+    def _conferma(self):
+        percorso, password = self.file.text().strip(), self.password.text()
+        try:
+            chiave, cert, _altri = carica_pkcs12(percorso, password)
+        except FileNotFoundError:
+            self.errore.setText(T("File non trovato."))
+            return
+        except Exception as e:
+            self.errore.setText(str(e))
+            return
+        IMP["p12_rapporto"] = percorso
+        IMP.salva()
+        self.credenziali = (percorso, password)
+        self.accept()
+
+
 # ============================================================ UI: SCHERMATA INIZIO
 class CartaAzione(QFrame):
     def __init__(self, nome_icona, titolo, formato, passi, bottoni):
@@ -4089,6 +4802,9 @@ class SchedaImpostazioni(QScrollArea):
                                                                     "l'esito diventa «Attenzione» e il motivo è indicato."))
         self._opzione("valida_data_firma", T("Valuta i certificati scaduti alla data di firma dichiarata"),
                       T("Senza marca temporale il risultato resta «Attenzione»: la data dichiarata non è opponibile."))
+        self._opzione("convalida_rigorosa", T("Convalida rigorosa (ETSI EN 319 102-1)"),
+                      T("«Verificato» solo se la convalida ETSI dà TOTAL-PASSED: per esempio, se la revoca non si può accertare "
+                        "o è disattivata, l'esito è «Attenzione». Vale dalla verifica successiva."))
         self.conc = QComboBox()
         self.conc.addItems([str(n) for n in range(1, 9)])
         self.conc.setCurrentText(str(int(IMP["concorrenza"])))
@@ -4984,6 +5700,11 @@ def selftest() -> int:
         esiti.append(("Lingua", True, LINGUA))
         modo, percorso = tipo_installazione()
         esiti.append(("Aggiornamenti", True, f"{modo} · {suffisso_pacchetto() or '-'} · {percorso}"))
+        # rapporto di convalida: PDF di Qt, PKCS#12 e firma PAdES devono esserci anche nell'eseguibile compilato
+        from cryptography.hazmat.primitives.serialization import pkcs12  # noqa: F401
+        from pyhanko.sign import signers, fields  # noqa: F401
+        pdf = pdf_da_html("<p>P7MReader</p>")
+        esiti.append(("Rapporto di convalida", pdf.startswith(b"%PDF") and etree is not None, f"PDF {len(pdf)} byte, XML/PKCS#12/PAdES"))
         f = Finestra([])
         f.close()
         esiti.append(("Interfaccia", True, "ok"))

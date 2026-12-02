@@ -300,7 +300,7 @@ L'interfaccia è in **italiano** se il sistema è in italiano, altrimenti in **i
 2. Scegli **Verifica firme** o **Estrai documenti**: la tabella si riempie mentre il programma lavora.
 3. **Espandi una riga** (doppio clic, oppure Invio) per vedere tutti i controlli eseguiti, il firmatario, il certificato e il documento.
 4. Da lì: apri o estrai il documento, apri/esporta il certificato, vedi il riepilogo della fattura elettronica, copia il report.
-5. *Report* esporta tutto in **CSV** (Excel) o in una pagina **HTML**.
+5. *Report* esporta tutto in **CSV** (Excel), in una pagina **HTML** o nel **rapporto di convalida ETSI** (XML), anche firmato con un tuo certificato insieme alla versione PDF.
 
 Da riga di comando i file e le cartelle passati come argomenti vengono aperti subito:
 
@@ -368,7 +368,35 @@ La Trusted List AgID si scarica a ogni avvio (con copia in cache e copia inclusa
 
 Una copia scaricata con firma non valida o firmatario sconosciuto viene scartata; una copia locale alterata non viene mai caricata. Lo stato è visibile in *Impostazioni → Radici attendibili* e nella barra di stato.
 
-> P7MReader è uno strumento di verifica tecnica: non è un *servizio di convalida qualificato* ai sensi dell'art. 33 del Regolamento eIDAS e i suoi esiti non hanno valore legale di per sé.
+> P7MReader è uno strumento di verifica tecnica, come i programmi gratuiti dei certificatori: non è un *servizio di convalida qualificato* (artt. 33 e 40 del Regolamento eIDAS), che può essere offerto solo da un prestatore qualificato e restituisce un rapporto firmato dal prestatore. Vedi [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas).
+
+## Convalida secondo l'art. 32 eIDAS
+
+Oltre ai controlli tecnici, per ogni firma P7MReader applica **voce per voce i requisiti dell'art. 32, par. 1 e 2, del Regolamento (UE) 910/2014** (eIDAS) per la convalida delle firme qualificate. Li applica anche ai sigilli (art. 40) e alle firme e sigilli avanzati con certificato qualificato (art. 32 bis / 40 bis, senza l'obbligo del dispositivo qualificato). Espandendo una riga trovi la sezione *Convalida eIDAS*:
+
+| | Requisito (art. 32, par. 1) | Come si accerta |
+|---|---|---|
+| a) | Certificato qualificato al momento della firma (Allegato I) | QcStatements del certificato + qualificazioni della Trusted List AgID alla data della firma |
+| b) | Rilasciato da un prestatore qualificato e valido al momento della firma | Catena fino al servizio CA/QC della lista, stato del servizio in quella data, validità, revoca OCSP/CRL |
+| c) | Dati per la convalida corrispondenti a quelli forniti | Firma crittografica e legame firma-certificato (*signing-certificate*) |
+| d) | Dati che identificano il firmatario forniti correttamente | Nome, codice fiscale (TINIT-…), organizzazione dal certificato |
+| e) | Uso di uno pseudonimo indicato chiaramente | Attributo *pseudonym* del certificato: se c'è, è scritto accanto al nome e in una nota |
+| f) | Creata con un dispositivo qualificato (QSCD) | Certificato e Trusted List (anche firma remota); non richiesto per l'art. 32 bis |
+| g) | Integrità dei dati firmati | Impronta, modifiche del PDF dopo la firma, copertura della firma XML |
+| h) | Requisiti della firma avanzata (art. 26) al momento della firma | Legame univoco, uso della chiave, algoritmi non deboli |
+| par. 2 | Problemi di sicurezza rilevati | Algoritmi deboli, revoca non accertabile, marca non valida, Trusted List scaduta o non confrontata con la LOTL UE |
+
+La conclusione è una frase sola: *requisiti soddisfatti*, *non dimostrabili per intero* (per esempio revoca non accertabile) o *non soddisfatti*, con il primo requisito che manca. Accanto c'è l'**esito secondo ETSI EN 319 102-1** (*TOTAL-PASSED*, *TOTAL-FAILED*, *INDETERMINATE* con sotto-indicazione, come *HASH_FAILURE*, *REVOKED_NO_POE* o *TRY_LATER*) e la **qualificazione secondo ETSI TS 119 172-4** (*QESig*, *QESeal*, *AdESigQC*…), con gli stessi codici della libreria DSS della Commissione europea.
+
+Con *Impostazioni → Verifica → Convalida rigorosa* l'esito in tabella è «Verificato» solo se la convalida ETSI dà *TOTAL-PASSED*: una revoca non accertabile o disattivata diventa «Attenzione».
+
+### Rapporto di convalida ETSI, anche firmato
+
+*Report → Rapporto di convalida ETSI (XML)* salva tutte le convalide nel formato europeo **ETSI TS 119 102-2** (v1.4.1), leggibile da altri strumenti: per ogni firma indicazione, sotto-indicazione, qualificazione, ora della convalida e della prova d'esistenza, firmatario (con l'indicazione di pseudonimo), certificati, ogni controllo e ogni requisito dell'art. 32 come vincolo valutato. Le prove automatiche lo validano contro lo **schema XSD ufficiale**.
+
+*Report → Rapporto di convalida firmato (XML + PDF)* firma il rapporto con un tuo certificato in un file **PKCS#12** (`.p12` / `.pfx`; la password non viene mai salvata): l'XML riceve una firma **XAdES** racchiusa, come prevede lo schema ETSI, e accanto viene salvata la versione **PDF** con firma **PAdES**. Chiunque può verificare che il rapporto non è stato modificato, anche con P7MReader stesso. È lo spirito dell'art. 33, par. 1, lett. b (risultato della convalida firmato), ma resta **la tua firma**: non quella di un prestatore qualificato.
+
+> P7MReader esegue la convalida secondo i requisiti degli artt. 32, 32 bis e 40 e le norme ETSI, come strumento tecnico, al pari dei programmi gratuiti dei certificatori. Non è un *servizio di convalida qualificato* (artt. 33 e 40): quello può offrirlo solo un prestatore di servizi fiduciari qualificato, vigilato da AgID e iscritto nella Trusted List, che restituisce un rapporto firmato o sigillato da sé (in Italia, a novembre 2026, nella lista c'è *InfoCert QSVS*). Gli esiti di P7MReader non hanno valore legale di per sé.
 
 ## Estrazione
 
@@ -415,6 +443,8 @@ I certificatori (QTSP) italiani distribuiscono gratuitamente un proprio programm
 | Lavoro su migliaia di file e cartelle intere, con nomi puliti all'estrazione | Sì | Varia da programma a programma |
 | Motivo dell'esito per ogni controllo, qualificazione eIDAS (QES, sigillo, QSCD), stato del certificatore alla data della firma | Sì, sempre visibili | Il dettaglio varia da programma a programma |
 | Trusted List accettata solo se la sua firma è integra e il firmatario è quello pubblicato dalla Commissione europea (LOTL) | Sì | Non documentato pubblicamente |
+| Requisiti dell'art. 32 eIDAS verificati voce per voce, esito ETSI EN 319 102-1 | Sì | Non dichiarato nei manuali consultati |
+| Rapporto di convalida nel formato europeo ETSI TS 119 102-2, firmabile (XAdES + PDF PAdES) | Sì | Non dichiarato nei manuali consultati |
 | Riepilogo della fattura elettronica e report CSV/HTML | Sì | Variabile |
 | Aggiornamento integrato, con verifica SHA-256 del pacchetto | Sì | Dipende dal programma |
 | Account, registrazione, limiti d'uso | Nessuno | Dipende: ad esempio GoSign senza accesso ha un limite mensile<sup>[2]</sup> |

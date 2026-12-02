@@ -125,6 +125,13 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python packaging/prova_aggiornamento.py
 
+      - name: Prova della convalida eIDAS (art. 32) e del rapporto ETSI firmato
+        timeout-minutes: 10
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python packaging/prova_convalida.py
+
       - uses: actions/upload-artifact@v7
         with:
           name: P7MReader-${{ matrix.nome }}

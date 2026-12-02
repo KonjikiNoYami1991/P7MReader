@@ -1,0 +1,10 @@
+Schemi XML usati SOLO dalle prove automatiche (packaging/prova_convalida.py), non dal programma.
+
+1910202xmlSchema.xsd  rapporto di convalida ETSI TS 119 102-2 v1.4.1 (namespace http://uri.etsi.org/19102/v1.4.1#)
+XAdES.xsd             ETSI XAdES v1.3.2
+ts_119612v020101_*    ETSI TS 119 612 (Trusted List), importato dal rapporto
+xmldsig-core-schema.xsd, xml.xsd   W3C XML-DSig
+
+Copie prese dal repository della libreria DSS della Commissione europea (https://github.com/esig/dss,
+moduli specs-validation-report, specs-xades, specs-trusted-list-v211, specs-xmldsig), con i riferimenti
+"schemaLocation" resi locali per validare senza rete. Restano dei rispettivi autori (ETSI, W3C).
