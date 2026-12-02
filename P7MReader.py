@@ -7,12 +7,14 @@ Build:  build_p7mreader.bat  (PyInstaller, P7MReader.spec)
 Dipendenze: PyQt6, pyhanko, pyhanko-certvalidator, asn1crypto, cryptography, lxml
 
 Changelog
-3.2.1 (2026-11-26)
+3.2.1 (2026-12-02)
+- Pacchetti compilati con cryptography 51 e lxml 6.2 (le altre librerie erano gia' le piu' recenti);
+  verificato che la Trusted List AgID carichi tutte le radici anche con i controlli X.509 piu' severi di cryptography 51
+- Nascosto l'avviso "DSA is deprecated" che cryptography 51 emette all'avvio: le firme DSA si verificano ancora
 - Le note di ogni release sono la sezione della versione nel changelog del programma, seguita dall'elenco automatico
   di GitHub; il workflow "Note delle release" riscrive il testo di una release gia' pubblicata
 - Build: rilanciare la release su un tag che esiste gia' ricompila il commit del tag (non l'ultimo di main)
   e sostituisce pacchetti, impronte e note invece di fallire
-- Nessuna modifica al funzionamento del programma rispetto alla 3.2.0
 
 3.2.0 (2026-11-26)
 - Aggiunto: aggiornatore integrato. All'avvio (al massimo una volta al giorno, disattivabile) e con
@@ -71,6 +73,7 @@ import csv
 import json
 import html
 import logging
+import warnings
 import math
 import time
 import base64
@@ -100,6 +103,9 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QH
                              QCheckBox, QComboBox, QFileDialog, QMessageBox, QDialog, QPlainTextEdit,
                              QMenu, QButtonGroup, QSizePolicy, QTextBrowser, QProgressDialog)
 
+# cryptography 51 depreca DSA e pyhanko importa il modulo all'avvio: l'avviso non riguarda l'utente (le rare firme DSA
+# si verificano ancora). Solo questo avviso, per messaggio: gli altri restano visibili.
+warnings.filterwarnings("ignore", message="DSA is deprecated")
 from asn1crypto import cms, x509, pem, tsp
 from asn1crypto import core as asn1core
 from asn1crypto.core import Void
