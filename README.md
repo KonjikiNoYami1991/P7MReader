@@ -10,6 +10,7 @@
 
 **Verifica delle firme digitali ed estrazione dei documenti dalle buste `.p7m`, uno alla volta o a migliaia.**
 Controlla firme CAdES (`.p7m`, `.p7s`), PAdES (PDF firmati) e XAdES (`.xml`, fatture elettroniche) con catena di fiducia verso la **Trusted List AgID (eIDAS)**, dice per ogni firma *perché* è valida o no, ed estrae i documenti con il nome pulito — **i file restano sul tuo computer**.
+Per ogni firma applica i requisiti dell'**art. 32 eIDAS** voce per voce, dà l'esito secondo **ETSI EN 319 102-1** e salva il rapporto di convalida europeo **ETSI TS 119 102-2**, anche firmato.
 
 ![Verifica firme](docs/screenshot.png)
 
@@ -356,7 +357,7 @@ Per ogni firma (e controfirma) vengono eseguiti e mostrati questi controlli:
 | **Revoca** | OCSP/CRL (soft-fail: se i server non rispondono l'esito diventa *Attenzione* e lo dice) |
 | **Algoritmi / uso della chiave** | Algoritmi deboli (SHA-1, MD5, RSA < 2048) e abilitazione del certificato alla firma |
 
-L'esito è **Verificato**, **Attenzione** o **Non valido**, sempre con il motivo (il primo controllo non superato).
+L'esito è **Verificato**, **Attenzione** o **Non valido**, sempre con il motivo (il primo controllo non superato). Per ogni firma ci sono anche i requisiti dell'art. 32 eIDAS e l'esito ETSI: vedi [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas).
 
 ### Una Trusted List di cui fidarsi
 
@@ -367,8 +368,6 @@ La Trusted List AgID si scarica a ogni avvio (con copia in cache e copia inclusa
 3. se la lista è scaduta (*NextUpdate* superato) viene segnalato.
 
 Una copia scaricata con firma non valida o firmatario sconosciuto viene scartata; una copia locale alterata non viene mai caricata. Lo stato è visibile in *Impostazioni → Radici attendibili* e nella barra di stato.
-
-> P7MReader è uno strumento di verifica tecnica, come i programmi gratuiti dei certificatori: non è un *servizio di convalida qualificato* (artt. 33 e 40 del Regolamento eIDAS), che può essere offerto solo da un prestatore qualificato e restituisce un rapporto firmato dal prestatore. Vedi [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas).
 
 ## Convalida secondo l'art. 32 eIDAS
 
@@ -396,7 +395,34 @@ Con *Impostazioni → Verifica → Convalida rigorosa* l'esito in tabella è «V
 
 *Report → Rapporto di convalida firmato (XML + PDF)* firma il rapporto con un tuo certificato in un file **PKCS#12** (`.p12` / `.pfx`; la password non viene mai salvata): l'XML riceve una firma **XAdES** racchiusa, come prevede lo schema ETSI, e accanto viene salvata la versione **PDF** con firma **PAdES**. Chiunque può verificare che il rapporto non è stato modificato, anche con P7MReader stesso. È lo spirito dell'art. 33, par. 1, lett. b (risultato della convalida firmato), ma resta **la tua firma**: non quella di un prestatore qualificato.
 
-> P7MReader esegue la convalida secondo i requisiti degli artt. 32, 32 bis e 40 e le norme ETSI, come strumento tecnico, al pari dei programmi gratuiti dei certificatori. Non è un *servizio di convalida qualificato* (artt. 33 e 40): quello può offrirlo solo un prestatore di servizi fiduciari qualificato, vigilato da AgID e iscritto nella Trusted List, che restituisce un rapporto firmato o sigillato da sé (in Italia, a novembre 2026, nella lista c'è *InfoCert QSVS*). Gli esiti di P7MReader non hanno valore legale di per sé.
+> P7MReader esegue la convalida secondo i requisiti degli artt. 32, 32 bis e 40 e le norme ETSI, come strumento tecnico, al pari dei programmi gratuiti dei certificatori. Non è un *servizio di convalida qualificato* (artt. 33 e 40): quello può offrirlo solo un prestatore di servizi fiduciari qualificato, vigilato da AgID e iscritto nella Trusted List, che restituisce un rapporto firmato o sigillato da sé (in Italia, a novembre 2026, nella lista c'è *InfoCert QSVS*<sup>[24]</sup>). Gli esiti di P7MReader non hanno valore legale di per sé.
+
+### Note informative: verifica tecnica e convalida qualificata
+
+- **Verifica tecnica e servizio qualificato.** P7MReader, come GoSign, ArubaSign e gli altri programmi gratuiti, esegue sul tuo computer i controlli del processo di convalida (art. 32, con le norme del Regolamento di esecuzione 2025/1945<sup>[12]</sup>). Un *servizio di convalida qualificato* (art. 33) è un servizio offerto da un prestatore qualificato, vigilato da AgID e iscritto nella Trusted List, che convalida sui propri sistemi e restituisce un rapporto firmato o sigillato da sé<sup>[11][13]</sup>. Lo status di prestatore qualificato è giuridico, non tecnico: nessun programma lo ottiene da solo. Nella Trusted List AgID n. 225 del 05/11/2026 l'unico servizio di questo tipo è *InfoCert QSVS*<sup>[24]</sup>.
+- **Valore legale.** Sta nel file firmato (`.p7m`, PDF, XML), non nello strumento con cui lo si controlla. Lo strumento dà un esito tecnico, per P7MReader come per i programmi dei certificatori. Il rapporto firmato di P7MReader dimostra *chi* ha eseguito la convalida e che il rapporto non è stato modificato, ma non ha il valore del rapporto di un prestatore qualificato.
+- **Quando si usa un servizio qualificato.** Soprattutto nei flussi ad alto volume e ad alto rischio (banche, assicurazioni, PA, gare), quando serve un esito firmato da un terzo vigilato, da allegare alla documentazione o da produrre in giudizio. Nell'uso quotidiano di cittadini e professionisti la verifica locale è di solito sufficiente.
+- **Conservazione nel tempo.** Per mantenere valide nel tempo le firme qualificate esiste un servizio specifico, il **servizio di conservazione qualificato** dell'art. 34 (norme nel Regolamento di esecuzione 2025/1946)<sup>[15][22]</sup>, distinto dalla convalida dell'art. 33.
+- **Responsabilità del prestatore.** L'art. 13 eIDAS rende i prestatori responsabili dei danni causati per dolo o negligenza; per i prestatori qualificati spetta a loro provare di non averne colpa<sup>[11][21]</sup>. Non è un trasferimento completo del rischio: chi si affida al servizio resta responsabile delle proprie scelte.
+- **Elenco AgID dei «software di verifica».** È una pagina informativa con i programmi segnalati dai produttori<sup>[1]</sup>, non il registro dei servizi qualificati: quelli sono nella Trusted List AgID<sup>[24]</sup>.
+- **Collegamento a un servizio qualificato.** Esiste un protocollo europeo per i servizi di convalida remota, **ETSI TS 119 442**, citato tra le norme per l'accreditamento di questi servizi (Regolamento di esecuzione 2025/2162)<sup>[14][19]</sup>. Richiederebbe un contratto con un prestatore e l'invio della firma (o del documento) ai suoi server: P7MReader per ora non lo prevede, così i documenti restano sul tuo computer.
+
+**Fonti sulla convalida eIDAS e sui servizi qualificati** (consultate a dicembre 2026; il sito EUR-Lex non era raggiungibile dall'ambiente di sviluppo, quindi alcuni testi sono stati letti da copie e commenti concordi)
+
+11. Regolamento (UE) n. 910/2014 (eIDAS), [testo consolidato su EUR-Lex](https://eur-lex.europa.eu/legal-content/IT/TXT/HTML/?uri=CELEX:02014R0910-20240520) e [testo originale](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX:32014R0910)
+12. Regolamento di esecuzione (UE) 2025/1945, convalida delle firme e dei sigilli (artt. 32, 32 bis, 40, 40 bis): [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2025/1945/oj) e [commento di Diritto Bancario](https://www.dirittobancario.it/art/eidas-specifiche-per-la-convalida-di-firme-e-sigilli-elettronici-qualificati/)
+13. Regolamento di esecuzione (UE) 2025/1942, servizi di convalida qualificati (art. 33): [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2025/1942/oj/ita) e [commento di Diritto Bancario](https://www.dirittobancario.it/art/e-idas-standard-normativi-applicabili-ai-servizi-di-convalida-qualificati/)
+14. Regolamento di esecuzione (UE) 2025/2162, norme per l'accreditamento (cita ETSI TS 119 441, TS 119 442, EN 319 102-1, TS 119 102-2): [EUR-Lex](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202502162)
+15. Regolamento di esecuzione (UE) 2025/1946, servizi di conservazione qualificati (art. 34): [testo su Diritto Bancario](https://www.dirittobancario.it/wp-content/uploads/2025/10/Regolamento-di-esecuzione-UE-2025_1946.pdf)
+16. AgID, [Linee guida sulla firma elettronica qualificata (2024)](https://www.agid.gov.it/sites/agid/files/2024-06/Linee_guida_firma_elettronica_qualificata.pdf)
+17. Agenda Digitale, [Firma e sigillo elettronici, le regole eIDAS per verifica e convalida](https://www.agendadigitale.eu/documenti/firma-e-sigillo-elettronici-le-regole-eidas-per-verifica-e-convalida/); Land.it, [Stato dell'arte per verifica e convalida di firme digitali in UE](https://www.land.it/post/stato-dell-arte-per-verifica-e-convalida-di-firme-digitali-in-ue)
+18. Art. 32 eIDAS, [testo tedesco](https://gesetze.legal/eu/vo_eu_2014_910/32); Cyberlaws, [art. 32](https://www.cyberlaws.it/en/2019/articolo-32-regolamento-eidas/) e [art. 33](https://www.cyberlaws.it/en/2019/articolo-33-regolamento-eidas/)
+19. ETSI, [TS 119 442 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/119442/01.01.01_60/ts_119442v010101p.pdf) (protocollo dei servizi di convalida) e [TS 119 441 V1.3.1](https://www.etsi.org/deliver/etsi_TS/119400_119499/119441/01.03.01_60/ts_119441v010301p.pdf) (requisiti dei servizi di convalida)
+20. Commissione europea, [libreria DSS su GitHub](https://github.com/esig/dss): schema XSD ETSI TS 119 102-2 v1.4.1 (copiato in `packaging/xsd`) e URI di indicazioni, sotto-indicazioni e qualificazioni usati da P7MReader
+21. Responsabilità dei prestatori: [commento all'art. 30 CAD e all'art. 13 eIDAS (Edizioni Europee)](https://www.edizionieuropee.it/LAW/HTML/207/eu3_01_165.html)
+22. Agenda Digitale, [Gli standard di conservazione con il regolamento eIDAS](https://www.agendadigitale.eu/documenti/gli-standard-di-conservazione-con-il-regolamento-eidas-che-ce-da-sapere/)
+23. EDPS, [parere sui progetti di atti di esecuzione per la convalida (giugno 2025)](https://www.edps.europa.eu/system/files/2025-06/2025_06_06_validation_qualified_electronic_signatures_and_qualified_electronic_seals_based_on_qualified_certificates_en_1.pdf)
+24. AgID, [Trusted List italiana](https://eidas.agid.gov.it/TL/TSL-IT.xml) n. 225 del 05/11/2026 (copia in `TSL-IT.xml`): servizi di tipo `QESValidation/Q`
 
 ## Estrazione
 
@@ -418,7 +444,7 @@ Interfaccia pensata secondo le **WCAG 2.1 livello AA**, senza cambiare l'aspetto
 
 ## Confronto con i programmi dei certificatori italiani
 
-I certificatori (QTSP) italiani distribuiscono gratuitamente un proprio programma per firmare e verificare, e AgID ne tiene un [elenco](https://www.agid.gov.it/it/piattaforme/firma-elettronica-qualificata/software-verifica)<sup>[1]</sup>. P7MReader non li sostituisce: **non firma**, si occupa solo di verificare ed estrarre. Ecco cosa ha in comune con loro e cosa cambia.
+I certificatori (QTSP) italiani distribuiscono gratuitamente un proprio programma per firmare e verificare, e AgID ne tiene un [elenco](https://www.agid.gov.it/it/piattaforme/firma-elettronica-qualificata/software-verifica)<sup>[1]</sup>. P7MReader non li sostituisce: **non firma documenti** (firma soltanto, se vuoi, i propri rapporti di convalida), si occupa di verificare ed estrarre. Ecco cosa ha in comune con loro e cosa cambia.
 
 | Programma | Di chi | Cosa fa | Sistemi | Note |
 |---|---|---|---|---|
@@ -439,7 +465,7 @@ I certificatori (QTSP) italiani distribuiscono gratuitamente un proprio programm
 
 | | P7MReader | Programmi dei certificatori |
 |---|---|---|
-| Firmare, marcare, gestire smart card e firma remota | **No** | Sì: è il loro scopo principale |
+| Firmare documenti, marcare, gestire smart card e firma remota | **No** (firma solo i propri rapporti di convalida, con un file `.p12` / `.pfx`) | Sì: è il loro scopo principale |
 | Lavoro su migliaia di file e cartelle intere, con nomi puliti all'estrazione | Sì | Varia da programma a programma |
 | Motivo dell'esito per ogni controllo, qualificazione eIDAS (QES, sigillo, QSCD), stato del certificatore alla data della firma | Sì, sempre visibili | Il dettaglio varia da programma a programma |
 | Trusted List accettata solo se la sua firma è integra e il firmatario è quello pubblicato dalla Commissione europea (LOTL) | Sì | Non documentato pubblicamente |
@@ -479,7 +505,7 @@ pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml cer
 python P7MReader.py
 ```
 
-Prova automatica (moduli, Trusted List, interfaccia), con codice di uscita 0 se tutto è a posto:
+Prova automatica (moduli, Trusted List, interfaccia, aggiornatore, generazione e firma del rapporto), con codice di uscita 0 se tutto è a posto:
 
 ```bash
 python P7MReader.py --selftest
@@ -499,7 +525,7 @@ macOS e Linux (`.app` + `.dmg`, oppure AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.1.0`) per Windows, macOS e Linux.
+Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.0`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`) e quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`).
 A ogni compilazione la copia inclusa della Trusted List AgID viene sostituita con quella ufficiale, se più recente (`packaging/aggiorna_tsl.py`); senza rete resta quella presente.
 Il testo della release è la sezione della versione nel changelog in testa a `P7MReader.py` (`packaging/note_release.py`); per riscrivere le note di una release già pubblicata c'è il workflow *Note delle release*. Rilanciare *Build* con il tag di una release esistente ricompila il commit di quel tag e ne sostituisce pacchetti, impronte e note. Il workflow *Pulizia release* elimina tutte le release tranne una (con i loro tag); senza la parola `ELIMINA` nel campo di conferma fa solo una prova a vuoto.
 

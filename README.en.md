@@ -10,6 +10,7 @@
 
 **Digital signature verification and document extraction from `.p7m` envelopes, one at a time or by the thousand.**
 Checks CAdES (`.p7m`, `.p7s`), PAdES (signed PDFs) and XAdES (`.xml`, Italian FatturaPA e-invoices) signatures with a chain of trust to the **Italian AgID Trusted List (eIDAS)**, tells you *why* each signature is valid or not, and extracts the documents with a clean file name — **your files never leave your computer**.
+For every signature it applies the **eIDAS Article 32** requirements item by item, gives the **ETSI EN 319 102-1** outcome and saves the European **ETSI TS 119 102-2** validation report, optionally signed.
 
 ![Signature verification](docs/screenshot-en.png)
 
@@ -356,7 +357,7 @@ For every signature (and countersignature) these checks are performed and shown:
 | **Revocation** | OCSP/CRL (soft-fail: if servers do not answer the result becomes *Warning* and says so) |
 | **Algorithms / key usage** | Weak algorithms (SHA-1, MD5, RSA < 2048) and whether the certificate is enabled for signing |
 
-The result is **Verified**, **Warning** or **Invalid**, always with the reason (the first failed check).
+The result is **Verified**, **Warning** or **Invalid**, always with the reason (the first failed check). Every signature also gets the eIDAS Article 32 requirements and the ETSI outcome: see [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32).
 
 ### A Trusted List you can trust
 
@@ -368,7 +369,6 @@ The AgID Trusted List is downloaded at every start (with a cached copy and a cop
 
 A downloaded copy with an invalid signature or an unknown signer is rejected; a tampered local copy is never loaded. The status is shown in *Settings → Trusted roots* and in the status bar.
 
-> P7MReader is a technical verification tool, like the providers' free programs: it is not a *qualified validation service* (Articles 33 and 40 of the eIDAS Regulation), which only a qualified provider can offer, returning a report signed by the provider. See [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32).
 
 ## Validation according to eIDAS Article 32
 
@@ -396,7 +396,34 @@ With *Settings → Verification → Strict validation* the table shows "Verified
 
 *Report → Signed validation report (XML + PDF)* signs the report with your own certificate in a **PKCS#12** file (`.p12` / `.pfx`; the password is never saved): the XML gets an enveloped **XAdES** signature, as the ETSI schema provides, and a **PDF** version with a **PAdES** signature is saved next to it. Anyone can check that the report has not been changed, P7MReader included. It follows the spirit of Article 33(1)(b) (signed validation result), but it remains **your signature**, not that of a qualified provider.
 
-> P7MReader validates according to the requirements of Articles 32, 32a and 40 and the ETSI standards, as a technical tool, like the providers' free programs. It is not a *qualified validation service* (Articles 33 and 40): only a qualified trust service provider, supervised by AgID and listed in the Trusted List, can offer one, returning a report signed or sealed by itself (in Italy, as of November 2026, the list includes *InfoCert QSVS*). P7MReader's results have no legal value by themselves.
+> P7MReader validates according to the requirements of Articles 32, 32a and 40 and the ETSI standards, as a technical tool, like the providers' free programs. It is not a *qualified validation service* (Articles 33 and 40): only a qualified trust service provider, supervised by AgID and listed in the Trusted List, can offer one, returning a report signed or sealed by itself (in Italy, as of November 2026, the list includes *InfoCert QSVS*<sup>[24]</sup>). P7MReader's results have no legal value by themselves.
+
+### Information notes: technical verification and qualified validation
+
+- **Technical verification and qualified service.** P7MReader, like GoSign, ArubaSign and the other free programs, runs on your computer the checks of the validation process (Article 32, with the standards of Implementing Regulation 2025/1945<sup>[12]</sup>). A *qualified validation service* (Article 33) is a service offered by a qualified provider, supervised by AgID and listed in the Trusted List, which validates on its own systems and returns a report signed or sealed by itself<sup>[11][13]</sup>. Qualified provider status is legal, not technical: no program obtains it on its own. In AgID Trusted List no. 225 of 2026-11-05 the only such service is *InfoCert QSVS*<sup>[24]</sup>.
+- **Legal value.** It lies in the signed file (`.p7m`, PDF, XML), not in the tool used to check it. The tool gives a technical outcome, for P7MReader as for the providers' programs. P7MReader's signed report proves *who* performed the validation and that the report has not been changed, but it does not have the value of a qualified provider's report.
+- **When a qualified service is used.** Mostly in high-volume, high-risk flows (banks, insurers, public administration, tenders), when an outcome signed by a supervised third party is needed, to attach to records or to produce in court. In the everyday use of citizens and professionals, local verification is usually enough.
+- **Preservation over time.** To keep qualified signatures valid over time there is a specific service, the **qualified preservation service** of Article 34 (standards in Implementing Regulation 2025/1946)<sup>[15][22]</sup>, separate from the Article 33 validation.
+- **Provider liability.** Article 13 eIDAS makes providers liable for damage caused intentionally or negligently; for qualified providers it is up to them to prove they were not at fault<sup>[11][21]</sup>. It is not a full transfer of risk: whoever relies on the service remains responsible for their own choices.
+- **AgID list of "verification software".** It is an information page with programs reported by their vendors<sup>[1]</sup>, not the register of qualified services: those are in the AgID Trusted List<sup>[24]</sup>.
+- **Connection to a qualified service.** There is a European protocol for remote validation services, **ETSI TS 119 442**, listed among the standards for accrediting these services (Implementing Regulation 2025/2162)<sup>[14][19]</sup>. It would require a contract with a provider and sending the signature (or the document) to its servers: P7MReader does not provide it for now, so your files stay on your computer.
+
+**Sources on eIDAS validation and qualified services** (consulted in December 2026; the EUR-Lex website could not be reached from the development environment, so some texts were read from consistent copies and commentaries)
+
+11. Regulation (EU) No 910/2014 (eIDAS), [consolidated text on EUR-Lex](https://eur-lex.europa.eu/legal-content/IT/TXT/HTML/?uri=CELEX:02014R0910-20240520) and [original text](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX:32014R0910) (Italian)
+12. Implementing Regulation (EU) 2025/1945, validation of signatures and seals (Articles 32, 32a, 40, 40a): [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2025/1945/oj) and [Diritto Bancario commentary](https://www.dirittobancario.it/art/eidas-specifiche-per-la-convalida-di-firme-e-sigilli-elettronici-qualificati/) (Italian)
+13. Implementing Regulation (EU) 2025/1942, qualified validation services (Article 33): [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2025/1942/oj/ita) and [Diritto Bancario commentary](https://www.dirittobancario.it/art/e-idas-standard-normativi-applicabili-ai-servizi-di-convalida-qualificati/) (Italian)
+14. Implementing Regulation (EU) 2025/2162, accreditation standards (lists ETSI TS 119 441, TS 119 442, EN 319 102-1, TS 119 102-2): [EUR-Lex](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202502162)
+15. Implementing Regulation (EU) 2025/1946, qualified preservation services (Article 34): [text on Diritto Bancario](https://www.dirittobancario.it/wp-content/uploads/2025/10/Regolamento-di-esecuzione-UE-2025_1946.pdf) (Italian)
+16. AgID, [Guidelines on qualified electronic signatures (2024)](https://www.agid.gov.it/sites/agid/files/2024-06/Linee_guida_firma_elettronica_qualificata.pdf) (Italian)
+17. Agenda Digitale, [eIDAS rules for verification and validation](https://www.agendadigitale.eu/documenti/firma-e-sigillo-elettronici-le-regole-eidas-per-verifica-e-convalida/); Land.it, [State of the art of signature verification and validation in the EU](https://www.land.it/post/stato-dell-arte-per-verifica-e-convalida-di-firme-digitali-in-ue) (Italian)
+18. eIDAS Article 32, [German text](https://gesetze.legal/eu/vo_eu_2014_910/32); Cyberlaws, [Article 32](https://www.cyberlaws.it/en/2019/articolo-32-regolamento-eidas/) and [Article 33](https://www.cyberlaws.it/en/2019/articolo-33-regolamento-eidas/)
+19. ETSI, [TS 119 442 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119400_119499/119442/01.01.01_60/ts_119442v010101p.pdf) (validation service protocol) and [TS 119 441 V1.3.1](https://www.etsi.org/deliver/etsi_TS/119400_119499/119441/01.03.01_60/ts_119441v010301p.pdf) (validation service requirements)
+20. European Commission, [DSS library on GitHub](https://github.com/esig/dss): ETSI TS 119 102-2 v1.4.1 XSD schema (copied into `packaging/xsd`) and the indication, sub-indication and qualification URIs used by P7MReader
+21. Provider liability: [commentary on Article 30 CAD and Article 13 eIDAS (Edizioni Europee)](https://www.edizionieuropee.it/LAW/HTML/207/eu3_01_165.html) (Italian)
+22. Agenda Digitale, [Preservation standards under the eIDAS regulation](https://www.agendadigitale.eu/documenti/gli-standard-di-conservazione-con-il-regolamento-eidas-che-ce-da-sapere/) (Italian)
+23. EDPS, [opinion on the draft validation implementing acts (June 2025)](https://www.edps.europa.eu/system/files/2025-06/2025_06_06_validation_qualified_electronic_signatures_and_qualified_electronic_seals_based_on_qualified_certificates_en_1.pdf)
+24. AgID, [Italian Trusted List](https://eidas.agid.gov.it/TL/TSL-IT.xml) no. 225 of 2026-11-05 (copy in `TSL-IT.xml`): `QESValidation/Q` services
 
 ## Extraction
 
@@ -418,7 +445,7 @@ Designed following **WCAG 2.1 level AA**, without changing the look:
 
 ## Compared with the Italian trust service providers' software
 
-Italian qualified trust service providers (QTSPs) each give away their own program to sign and verify, and AgID keeps a [list of them](https://www.agid.gov.it/it/piattaforme/firma-elettronica-qualificata/software-verifica)<sup>[1]</sup>. P7MReader does not replace them: **it does not sign**, it only verifies and extracts. Here is what it shares with them and what is different.
+Italian qualified trust service providers (QTSPs) each give away their own program to sign and verify, and AgID keeps a [list of them](https://www.agid.gov.it/it/piattaforme/firma-elettronica-qualificata/software-verifica)<sup>[1]</sup>. P7MReader does not replace them: **it does not sign documents** (it only signs, if you want, its own validation reports), it verifies and extracts. Here is what it shares with them and what is different.
 
 | Program | By | What it does | Systems | Notes |
 |---|---|---|---|---|
@@ -439,7 +466,7 @@ Italian qualified trust service providers (QTSPs) each give away their own progr
 
 | | P7MReader | Providers' programs |
 |---|---|---|
-| Signing, timestamping, smart card and remote signing | **No** | Yes: it is their main purpose |
+| Signing documents, timestamping, smart card and remote signing | **No** (it only signs its own validation reports, with a `.p12` / `.pfx` file) | Yes: it is their main purpose |
 | Thousands of files and whole folders, clean names on extraction | Yes | Varies by program |
 | Reason for the outcome of every check, eIDAS qualification (QES, seal, QSCD), provider status at signing time | Yes, always shown | Level of detail varies by program |
 | Trusted List accepted only if its signature is intact and the signer is the one published by the European Commission (LOTL) | Yes | Not publicly documented |
@@ -479,7 +506,7 @@ pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml cer
 python P7MReader.py
 ```
 
-Automatic check (modules, Trusted List, interface), exit code 0 when everything is fine:
+Automatic check (modules, Trusted List, interface, updater, report generation and signing), exit code 0 when everything is fine:
 
 ```bash
 python P7MReader.py --selftest
@@ -501,7 +528,7 @@ macOS and Linux (`.app` + `.dmg`, or AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.1.0`) is pushed, for Windows, macOS and Linux.
+Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.3.0`) is pushed, for Windows, macOS and Linux. Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`) and the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`).
 On every build the bundled copy of the AgID Trusted List is replaced with the official one if it is newer (`packaging/aggiorna_tsl.py`); without a network the existing copy is kept.
 The release text is the version's section of the changelog at the top of `P7MReader.py` (`packaging/note_release.py`); to rewrite the notes of a release already published there is the *Note delle release* workflow. Running *Build* again with the tag of an existing release rebuilds that tag's commit and replaces its packages, fingerprints and notes. The *Pulizia release* workflow deletes every release but one (with their tags); without the word `ELIMINA` in the confirmation field it only does a dry run.
 
