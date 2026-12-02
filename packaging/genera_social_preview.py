@@ -87,14 +87,17 @@ def main():
     p.drawText(QPointF(203, 245), f"v{versione} · Windows · macOS · Linux · IT/EN")
 
     # slogan
-    testo_ricco(p, 72, 316, [("Verifica le ", False, ATTENUATO), ("firme digitali", True, TESTO)], 27)
-    testo_ricco(p, 72, 354, [("ed estrai i documenti dai ", False, ATTENUATO), (".p7m", True, TESTO), (",", False, ATTENUATO)], 27)
-    testo_ricco(p, 72, 392, [("con la ", False, ATTENUATO), ("Trusted List AgID", True, TESTO), (" ed eIDAS.", False, ATTENUATO)], 27)
+    testo_ricco(p, 72, 300, [("Verifica le ", False, ATTENUATO), ("firme digitali", True, TESTO), (" ed estrai", False, ATTENUATO)], 27)
+    testo_ricco(p, 72, 338, [("i documenti dai ", False, ATTENUATO), (".p7m", True, TESTO), (", con la ", False, ATTENUATO),
+                             ("convalida", True, TESTO)], 27)
+    testo_ricco(p, 72, 376, [("dell'", False, ATTENUATO), ("art. 32 eIDAS", True, TESTO), (" e la ", False, ATTENUATO),
+                             ("Trusted List AgID", True, TESTO), (".", False, ATTENUATO)], 27)
 
     # etichette
     righe = [[("CAdES .p7m", False), ("PAdES .pdf", False), ("XAdES .xml", False), ("FatturaPA", False)],
-             [("QES · QSCD", True), ("Marca temporale", True), ("LOTL UE", True)]]
-    y = 428
+             [("Art. 32 eIDAS", True), ("ETSI EN 319 102-1", True), ("QES · QSCD", True)],
+             [("Rapporto ETSI firmato", True), ("Aggiornamento automatico", True)]]
+    y = 404
     for riga in righe:
         x = 72
         for t, verde in riga:

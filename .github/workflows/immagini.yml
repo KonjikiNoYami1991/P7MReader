@@ -1,0 +1,43 @@
+name: Immagini
+
+# Rigenera le immagini del README dal programma vero, su Windows (font Segoe UI) e con la rete completa
+# (Trusted List AgID, LOTL UE, revoca OCSP/CRL): docs/screenshot.png, docs/screenshot-en.png, docs/social-preview.png.
+# Avvio: scheda Actions -> Immagini -> Run workflow. Le immagini si scaricano dagli "Artifacts" della run
+# e si mettono nel repository dopo averle guardate (il workflow non fa commit).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  immagini:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Dipendenze
+        run: python -m pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+
+      - name: Screenshot (italiano e inglese) e social preview
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python packaging/genera_screenshot.py it docs/screenshot.png
+          python packaging/genera_screenshot.py en docs/screenshot-en.png
+          python packaging/genera_social_preview.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: immagini
+          path: |
+            docs/screenshot.png
+            docs/screenshot-en.png
+            docs/social-preview.png
+          if-no-files-found: error
