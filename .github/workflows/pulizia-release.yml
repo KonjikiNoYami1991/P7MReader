@@ -1,0 +1,93 @@
+name: Pulizia release
+
+# Elimina tutte le Release tranne una (e, se richiesto, anche i loro tag v*).
+# Avvio: scheda Actions -> Pulizia release -> Run workflow.
+#   - "tieni": tag della Release da conservare; vuoto = l'ultima pubblicata (releases/latest)
+#   - "conferma": scrivi ELIMINA per cancellare davvero; altrimenti e' una prova a vuoto che elenca soltanto
+#   - "tag": elimina anche i tag v* delle Release cancellate e quelli rimasti senza Release
+# Il riepilogo (cosa e' stato tolto o verrebbe tolto) compare nella pagina dell'esecuzione.
+on:
+  workflow_dispatch:
+    inputs:
+      tieni:
+        description: "Tag della Release da tenere (vuoto = l'ultima pubblicata)"
+        required: false
+        default: ""
+      conferma:
+        description: "Scrivi ELIMINA per cancellare davvero (altrimenti prova a vuoto)"
+        required: false
+        default: ""
+      tag:
+        description: "Elimina anche i tag v* delle release tolte"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pulizia-release
+
+jobs:
+  pulizia:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TIENI: ${{ inputs.tieni }}
+      CONFERMA: ${{ inputs.conferma }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Elimina le release (tranne quella da tenere)
+        run: |
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"
+          if [ -z "$TIENI" ]; then
+            TIENI="$(gh api "repos/$R/releases/latest" --jq .tag_name)"
+          fi
+          gh api "repos/$R/releases/tags/$TIENI" --jq .tag_name >/dev/null \
+            || { echo "::error::La release da tenere ($TIENI) non esiste: non si elimina nulla"; exit 1; }
+          if [ "$CONFERMA" = "ELIMINA" ]; then MODO="eliminazione"; else MODO="prova a vuoto (nessuna modifica)"; fi
+          {
+            echo "## Pulizia release: $MODO"
+            echo
+            echo "Release tenuta: **$TIENI**"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          gh api "repos/$R/releases" --paginate --jq '.[] | "\(.id) \(.tag_name)"' > release.txt
+          tolte=0
+          while read -r id tag; do
+            [ "$tag" = "$TIENI" ] && continue
+            if [ "$MODO" = "eliminazione" ]; then
+              gh api -X DELETE "repos/$R/releases/$id"
+              echo "- Release **$tag** eliminata" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- Release **$tag** verrebbe eliminata" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "Release $tag ($MODO)"
+            tolte=$((tolte + 1))
+          done < release.txt
+
+          if [ "$TAG" = "true" ]; then
+            # tag v* senza piu' una Release (comprese quelle appena tolte), tranne quello da tenere
+            rimaste="$(gh api "repos/$R/releases" --paginate --jq '.[].tag_name')"
+            [ "$MODO" = "eliminazione" ] || rimaste="$TIENI"
+            gh api "repos/$R/tags" --paginate --jq '.[].name' | { grep -E '^v[0-9]' || true; } | while read -r t; do
+              [ "$t" = "$TIENI" ] && continue
+              printf '%s\n' "$rimaste" | grep -qxF "$t" && continue
+              if [ "$MODO" = "eliminazione" ]; then
+                gh api -X DELETE "repos/$R/git/refs/tags/$t"
+                echo "- Tag \`$t\` eliminato" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "- Tag \`$t\` verrebbe eliminato" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              echo "Tag $t ($MODO)"
+            done
+          fi
+
+          if [ "$tolte" -eq 0 ]; then
+            echo "Nessun'altra release oltre a **$TIENI**." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$MODO" != "eliminazione" ]; then
+            printf '\nPer eliminare davvero, riavvia con **conferma** = `ELIMINA`.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
