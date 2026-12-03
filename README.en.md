@@ -14,6 +14,33 @@ For every signature it applies the **eIDAS Article 32** requirements item by ite
 
 ![Signature verification](docs/screenshot-en.png)
 
+## Contents
+
+- [Download](#download)
+  - [First start on macOS](#first-start-on-macos)
+- [Linux](#linux)
+  - [AppImage: run without installing](#appimage-run-without-installing)
+  - [tar.gz: install for the current user](#targz-install-for-the-current-user)
+  - [Distribution by distribution](#distribution-by-distribution)
+  - [Running from source on Linux](#running-from-source-on-linux)
+  - [If the program does not open](#if-the-program-does-not-open)
+- [Language](#language)
+- [How to use it](#how-to-use-it)
+  - [Keyboard shortcuts](#keyboard-shortcuts)
+- [Updates](#updates)
+- [The verification engine](#the-verification-engine)
+  - [A Trusted List you can trust](#a-trusted-list-you-can-trust)
+- [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32)
+  - [ETSI validation report, optionally signed](#etsi-validation-report-optionally-signed)
+  - [Information notes: technical verification and qualified validation](#information-notes-technical-verification-and-qualified-validation)
+- [Extraction](#extraction)
+- [Accessibility](#accessibility)
+- [Compared with the Italian trust service providers' software](#compared-with-the-italian-trust-service-providers-software)
+- [Running from source](#running-from-source)
+- [Building the executable](#building-the-executable)
+- [Where data is stored](#where-data-is-stored)
+- [License](#license)
+
 ## Download
 
 From the **[Releases](https://github.com/KonjikiNoYami1991/P7MReader/releases/latest)** page:

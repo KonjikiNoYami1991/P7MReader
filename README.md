@@ -14,6 +14,33 @@ Per ogni firma applica i requisiti dell'**art. 32 eIDAS** voce per voce, dà l'e
 
 ![Verifica firme](docs/screenshot.png)
 
+## Indice
+
+- [Scarica](#scarica)
+  - [Primo avvio su macOS](#primo-avvio-su-macos)
+- [Linux](#linux)
+  - [AppImage: avvio senza installare](#appimage-avvio-senza-installare)
+  - [tar.gz: installazione nel sistema (per l'utente corrente)](#targz-installazione-nel-sistema-per-lutente-corrente)
+  - [Distribuzione per distribuzione](#distribuzione-per-distribuzione)
+  - [Avvio da sorgente su Linux](#avvio-da-sorgente-su-linux)
+  - [Se il programma non si apre](#se-il-programma-non-si-apre)
+- [Lingua](#lingua)
+- [Come si usa](#come-si-usa)
+  - [Scorciatoie da tastiera](#scorciatoie-da-tastiera)
+- [Aggiornamenti](#aggiornamenti)
+- [Il motore di verifica](#il-motore-di-verifica)
+  - [Una Trusted List di cui fidarsi](#una-trusted-list-di-cui-fidarsi)
+- [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas)
+  - [Rapporto di convalida ETSI, anche firmato](#rapporto-di-convalida-etsi-anche-firmato)
+  - [Note informative: verifica tecnica e convalida qualificata](#note-informative-verifica-tecnica-e-convalida-qualificata)
+- [Estrazione](#estrazione)
+- [Accessibilità](#accessibilità)
+- [Confronto con i programmi dei certificatori italiani](#confronto-con-i-programmi-dei-certificatori-italiani)
+- [Avvio da sorgente](#avvio-da-sorgente)
+- [Compilare l'eseguibile](#compilare-leseguibile)
+- [Dove salva i dati](#dove-salva-i-dati)
+- [Licenza](#licenza)
+
 ## Scarica
 
 Dalla pagina **[Releases](https://github.com/KonjikiNoYami1991/P7MReader/releases/latest)**:
