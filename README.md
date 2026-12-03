@@ -555,6 +555,7 @@ macOS e Linux (`.app` + `.dmg`, oppure AppImage + `.tar.gz`):
 Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.0`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`) e quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`).
 A ogni compilazione la copia inclusa della Trusted List AgID viene sostituita con quella ufficiale, se più recente (`packaging/aggiorna_tsl.py`); senza rete resta quella presente.
 Il testo della release è la sezione della versione nel changelog in testa a `P7MReader.py` (`packaging/note_release.py`); per riscrivere le note di una release già pubblicata c'è il workflow *Note delle release*. Rilanciare *Build* con il tag di una release esistente ricompila il commit di quel tag e ne sostituisce pacchetti, impronte e note. Il workflow *Pulizia release* elimina tutte le release tranne una (con i loro tag); senza la parola `ELIMINA` nel campo di conferma fa solo una prova a vuoto.
+L'indice all'inizio dei README si rigenera con `python packaging/genera_indice_readme.py` dopo aver aggiunto o rinominato una sezione; la build controlla che sia aggiornato e che nessun link interno sia rotto. Il workflow *Immagini* rifà screenshot e social preview dal programma vero.
 
 ## Dove salva i dati
 

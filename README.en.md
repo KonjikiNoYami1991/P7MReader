@@ -558,6 +558,7 @@ macOS and Linux (`.app` + `.dmg`, or AppImage + `.tar.gz`):
 Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.3.0`) is pushed, for Windows, macOS and Linux. Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`) and the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`).
 On every build the bundled copy of the AgID Trusted List is replaced with the official one if it is newer (`packaging/aggiorna_tsl.py`); without a network the existing copy is kept.
 The release text is the version's section of the changelog at the top of `P7MReader.py` (`packaging/note_release.py`); to rewrite the notes of a release already published there is the *Note delle release* workflow. Running *Build* again with the tag of an existing release rebuilds that tag's commit and replaces its packages, fingerprints and notes. The *Pulizia release* workflow deletes every release but one (with their tags); without the word `ELIMINA` in the confirmation field it only does a dry run.
+The table of contents at the top of the READMEs is regenerated with `python packaging/genera_indice_readme.py` after adding or renaming a section; the build checks that it is up to date and that no internal link is broken. The *Immagini* workflow remakes the screenshots and the social preview from the real program.
 
 ## Where data is stored
 

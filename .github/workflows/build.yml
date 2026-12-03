@@ -125,6 +125,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python packaging/prova_aggiornamento.py
 
+      - name: Indice e link interni dei README
+        if: runner.os == 'Linux'
+        run: python packaging/genera_indice_readme.py --controlla
+
       - name: Prova della convalida eIDAS (art. 32) e del rapporto ETSI firmato
         timeout-minutes: 10
         shell: bash
