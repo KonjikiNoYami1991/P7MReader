@@ -146,7 +146,7 @@ fi
 titolo "Avvio da sorgente ($( [ "$UV" = si ] && echo "uv" || echo "$PY -m venv"))"
 cp -a "$SRC" "$LAVORO/P7MReader" && rm -rf "$LAVORO/P7MReader/.venv" "$LAVORO/P7MReader/.git"
 cd "$LAVORO/P7MReader"
-DIP="PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata"
+DIP="-r requirements.txt"
 if [ "$UV" = si ]; then
     curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null && export PATH="$HOME/.local/bin:$PATH"
     uv venv --python 3.13 .venv && uv pip install --python .venv -q $DIP || ko "uv venv / pip install"

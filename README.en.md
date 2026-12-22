@@ -30,6 +30,7 @@ For every signature it applies the **eIDAS Article 32** requirements item by ite
 - [Updates](#updates)
 - [The verification engine](#the-verification-engine)
   - [A Trusted List you can trust](#a-trusted-list-you-can-trust)
+  - [The same engine in PostaReader](#the-same-engine-in-postareader)
 - [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32)
   - [ETSI validation report, optionally signed](#etsi-validation-report-optionally-signed)
   - [Information notes: technical verification and qualified validation](#information-notes-technical-verification-and-qualified-validation)
@@ -48,7 +49,7 @@ From the **[Releases](https://github.com/KonjikiNoYami1991/P7MReader/releases/la
 | System | File | Notes |
 |---|---|---|
 | Windows 11 (also 10) | `P7MReader-<version>-windows-x64.exe` | Single executable, no installation |
-| macOS 12+ up to macOS 26 Tahoe (Apple Silicon / Intel) | `P7MReader-<version>-macOS-arm64.dmg` / `-x86_64.dmg` | Unsigned app: see [first start on macOS](#first-start-on-macos) |
+| macOS 14+ up to macOS 26 Tahoe (Apple Silicon / Intel) | `P7MReader-<version>-macOS-arm64.dmg` / `-x86_64.dmg` | Unsigned app: see [first start on macOS](#first-start-on-macos) |
 | Linux x86_64 | `P7MReader-<version>-x86_64.AppImage` or `-linux-x86_64.tar.gz` | See [Linux](#linux) below |
 
 ### First start on macOS
@@ -56,7 +57,7 @@ From the **[Releases](https://github.com/KonjikiNoYami1991/P7MReader/releases/la
 The app is not signed by a registered Apple developer, so the first start has to be allowed once:
 
 - **macOS 15 Sequoia and later** (macOS 26 Tahoe included): open the app, dismiss the warning, then *System Settings → Privacy & Security → Open Anyway* and confirm. The old *right click → Open* no longer works there.
-- **macOS 12-14**: *right click the app → Open → Open*.
+- **macOS 14**: *right click the app → Open → Open*.
 
 Or, from Terminal, after copying it to Applications:
 
@@ -279,7 +280,7 @@ python3 -m venv .venv
 ```
 
 ```bash
-.venv/bin/pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+.venv/bin/pip install -r requirements.txt
 ```
 
 ```bash
@@ -299,7 +300,7 @@ uv venv --python 3.13 .venv
 ```
 
 ```bash
-uv pip install --python .venv PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+uv pip install --python .venv -r requirements.txt
 ```
 
 Then start it as above, with `.venv/bin/python P7MReader.py`.
@@ -310,7 +311,7 @@ Then start it as above, with `.venv/bin/python P7MReader.py`.
 mkdir -p ~/.local/bin && printf '#!/bin/sh\nexec "%s/.venv/bin/python" "%s/P7MReader.py" "$@"\n' "$PWD" "$PWD" > ~/.local/bin/p7mreader && chmod +x ~/.local/bin/p7mreader
 ```
 
-**Updating**: `git pull` in the folder, then the `pip install` command again with `--upgrade`.
+**Updating**: `git pull` in the folder, then the `pip install -r requirements.txt` command again: the library versions are the ones tested with that version of the program.
 
 ### If the program does not open
 
@@ -378,7 +379,7 @@ For every signature (and countersignature) these checks are performed and shown:
 | **Signature-certificate binding** | `signing-certificate` attribute (CAdES/PAdES) or `SigningCertificate` (XAdES) |
 | **Timestamp** | RFC 3161 token truly verified: digest, token signature, TSA certificate. When valid, the signature is assessed **at that date**; an **eIDAS qualified** timestamp is reported as such |
 | **Certificate validity** | At the timestamp date or (optionally) at the claimed signing date for expired certificates |
-| **Chain of trust** | Up to a root in the AgID Trusted List, the Windows store or the CAs you added; missing intermediates are downloaded via AIA |
+| **Chain of trust** | Up to a root in the AgID Trusted List, the system store (Windows, macOS keychain, the Linux distribution's CA bundle) or the CAs you added; missing intermediates are downloaded via AIA |
 | **AgID Trusted List** | Status of the certification authority **at signing time**, using the list history (services later withdrawn or suspended are reported) |
 | **eIDAS qualification** | Certificate QcStatements + Trusted List qualifications (QSCD, signature or seal, policy criteria): **qualified electronic signature (QES)**, qualified seal, advanced signature with qualified certificate, remote signing… |
 | **Revocation** | OCSP/CRL (soft-fail: if servers do not answer the result becomes *Warning* and says so) |
@@ -396,6 +397,15 @@ The AgID Trusted List is downloaded at every start (with a cached copy and a cop
 
 A downloaded copy with an invalid signature or an unknown signer is rejected; a tampered local copy is never loaded. The status is shown in *Settings → Trusted roots* and in the status bar.
 
+
+### The same engine in PostaReader
+
+**[PostaReader](https://github.com/KonjikiNoYami1991/PostaReader)**, the sibling program for reading archived mail (Zimbra/Carbonio exports, `.eml`, `.msg`, `.pst`, `.mbox`), verifies signed attachments with this same engine: same rules, same results, same ETSI report. If P7MReader is installed on the same computer, PostaReader reads (without changing) its verification settings: revocation check, strict validation, added CAs.
+
+| What you need | Program |
+|---|---|
+| Verify or extract signed files, even thousands of them | **P7MReader** |
+| Read, search and export archived mail to PDF, with signed attachments already verified | **PostaReader** |
 
 ## Validation according to eIDAS Article 32
 
@@ -526,7 +536,7 @@ Italian qualified trust service providers (QTSPs) each give away their own progr
 Requires **Python 3.12+** (tested with 3.13, 3.14 and 3.15). On Linux follow [running from source on Linux](#running-from-source-on-linux), with the system packages for each distribution.
 
 ```bash
-pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+pip install -r requirements.txt
 ```
 
 ```bash
@@ -555,7 +565,8 @@ macOS and Linux (`.app` + `.dmg`, or AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.3.0`) is pushed, for Windows, macOS and Linux. Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`) and the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`).
+Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.3.1`) is pushed, for Windows, macOS and Linux. Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`), the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`) and the system roots and HTTPS test (`packaging/prova_fiducia.py`).
+Library versions are pinned: `requirements.txt` for the program, `requirements-build.txt` for building; builds and tests use only those files.
 On every build the bundled copy of the AgID Trusted List is replaced with the official one if it is newer (`packaging/aggiorna_tsl.py`); without a network the existing copy is kept.
 The release text is the version's section of the changelog at the top of `P7MReader.py` (`packaging/note_release.py`); to rewrite the notes of a release already published there is the *Note delle release* workflow. Running *Build* again with the tag of an existing release rebuilds that tag's commit and replaces its packages, fingerprints and notes. The *Pulizia release* workflow deletes every release but one (with their tags); without the word `ELIMINA` in the confirmation field it only does a dry run.
 The table of contents at the top of the READMEs is regenerated with `python packaging/genera_indice_readme.py` after adding or renaming a section; the build checks that it is up to date and that no internal link is broken. The *Immagini* workflow remakes the screenshots and the social preview from the real program.
@@ -570,7 +581,7 @@ The table of contents at the top of the READMEs is regenerated with `python pack
 
 On macOS and Linux the folder is `~/.config/P7MReader`.
 
-**Network connections**: only to the AgID Trusted List, the European Commission LOTL, the OCSP/CRL/AIA servers named in the certificates and, for [updates](#updates), GitHub. Documents are never sent anywhere.
+**Network connections**: only to the AgID Trusted List, the European Commission LOTL, the OCSP/CRL/AIA servers named in the certificates and, for [updates](#updates), GitHub. Documents are never sent anywhere. Turning off the *OCSP / CRL revocation check* stops OCSP and CRL requests, not the download of intermediate certificates (AIA) missing from the signature.
 
 ## License
 

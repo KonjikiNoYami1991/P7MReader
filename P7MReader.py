@@ -1,12 +1,25 @@
 """
-P7MReader 3.3.0 - Verifica firme digitali ed estrazione documenti
+P7MReader 3.3.1 - Verifica firme digitali ed estrazione documenti
 Supporto: CAdES (.p7m, .p7s, anche annidati / base64), PAdES (.pdf), XAdES (.xml, fatture elettroniche)
 
 Uso:    python P7MReader.py [file o cartelle...]      python P7MReader.py --selftest
 Build:  build_p7mreader.bat  (PyInstaller, P7MReader.spec)
-Dipendenze: PyQt6, pyhanko, pyhanko-certvalidator, asn1crypto, cryptography, lxml
+Dipendenze: python -m pip install -r requirements.txt
 
 Changelog
+3.3.1 (2026-12-22)
+- Motore delle firme allineato a PostaReader, il programma fratello che usa lo stesso motore: gli esiti si calcolano
+  con le stesse regole di prima, cambiano le radici attendibili e i download su macOS e Linux
+- Corretto: su macOS e Linux Trusted List AgID, LOTL e certificati intermedi si scaricano anche quando il programma
+  compilato non trova i certificati HTTPS del sistema; prima in quel caso restava in uso la copia della lista inclusa
+- Aggiunto: su macOS e Linux le radici attendibili sono quelle del sistema (portachiavi di macOS, raccolta CA della
+  distribuzione), comprese le CA aggiunte dall'amministratore; prima si usava solo l'elenco di certifi
+- Corretto: un file di CA in formato PEM con commenti in testa ora viene letto
+- Corretto: Verifica ed Estrazione avviate insieme non si disturbano piu' nella convalida dello stesso certificato
+- macOS: la versione minima e' la 14, richiesta da Qt 6.12; il README e l'app indicavano ancora la 12
+- Librerie a versione fissa in requirements.txt e requirements-build.txt; pacchetti compilati con Python 3.15
+- packaging/prova_fiducia.py: prova di radici di sistema, HTTPS e file PEM nella build
+
 3.3.0 (2026-12-02)
 - Aggiunto: convalida secondo l'art. 32 del Regolamento eIDAS (e 32 bis, 40): per ogni firma i requisiti del par. 1,
   lettere a-h, e del par. 2, voce per voce con il motivo; controllo dello pseudonimo (lett. e), mostrato accanto al nome
@@ -157,7 +170,7 @@ for _nome_log in ("pyhanko", "pyhanko_certvalidator"):      # gli esiti li gesti
     logging.getLogger(_nome_log).setLevel(logging.CRITICAL)
 
 APP_NAME = "P7MReader"
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.3.1"
 ESTENSIONI_VERIFICA = ('.p7m', '.p7s', '.pdf', '.xml')
 ESTENSIONI_ESTRAI = ('.p7m',)
 MAX_ANNIDAMENTO = 6
@@ -830,9 +843,40 @@ def _firma_lista_xml(dati: bytes):
     return esito, msg, cert
 
 
+# Raccolte di certificati delle principali distribuzioni (Debian/Ubuntu, Fedora/RHEL, openSUSE, Arch, Alpine) e macOS
+FILE_CA_SISTEMA = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                   "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+                   "/etc/ca-certificates/extracted/tls-ca-bundle.pem", "/etc/ssl/cert.pem")
+
+
+def contesto_ssl() -> ssl.SSLContext:
+    """HTTPS verificato ovunque: certificati di sistema + quelli di certifi. Negli eseguibili per macOS e Linux
+    l'OpenSSL incluso non sa dove il sistema tiene i suoi: senza certifi ogni connessione HTTPS fallirebbe."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except Exception:
+        pass
+    if sys.platform != "win32":
+        for f in FILE_CA_SISTEMA:
+            if os.path.isfile(f):
+                try:
+                    ctx.load_verify_locations(f)
+                except Exception:
+                    pass
+                break
+    return ctx
+
+
+_CTX_SSL: List[ssl.SSLContext] = []            # creato al primo uso: serve a ogni certificato intermedio da scaricare
+
+
 def _scarica_url(url: str, timeout: int = 20) -> bytes:
     req = urllib.request.Request(url, headers={'User-Agent': f'{APP_NAME}/{APP_VERSION}'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    if not _CTX_SSL:
+        _CTX_SSL.append(contesto_ssl())
+    with urllib.request.urlopen(req, timeout=timeout, context=_CTX_SSL[0]) as r:
         return r.read(50 * 1024 * 1024)
 
 
@@ -971,6 +1015,7 @@ class ArchivioFiducia:
         self.tsl_descrizione = ""
         self.tsl_dettaglio = ""
         self._tsl_letta = None
+        self._di_sistema = None
         self.cache_http = {}
         self.cache_validazione = {}
         self._lock_chiavi = weakref.WeakKeyDictionary()
@@ -979,18 +1024,49 @@ class ArchivioFiducia:
     def lock_chiave(self, chiave):
         """Un lock asincrono per certificato: lo stesso firmatario su mille file si valida una volta sola."""
         # per ciclo asyncio (chiave debole): un lock legato a un ciclo chiuso non deve mai finire in uno nuovo
-        locks = self._lock_chiavi.setdefault(asyncio.get_running_loop(), {})
-        if chiave not in locks:
-            locks[chiave] = asyncio.Lock()
-        return locks[chiave]
+        with self.lock:                  # Verifica ed Estrazione possono lavorare insieme, ognuna nel suo thread
+            locks = self._lock_chiavi.setdefault(asyncio.get_running_loop(), {})
+            if chiave not in locks:
+                locks[chiave] = asyncio.Lock()
+            return locks[chiave]
 
     @staticmethod
     def _carica_file(percorso: str) -> List[x509.Certificate]:
         with open(percorso, 'rb') as f:
             dati = f.read()
-        if b'-----BEGIN' in dati[:200]:
+        if b'-----BEGIN' in dati:     # PEM, anche con commenti in testa
             return [x509.Certificate.load(der) for _, _, der in pem.unarmor(dati, multiple=True)]
         return [x509.Certificate.load(dati)]
+
+    def _radici_di_sistema(self) -> List[x509.Certificate]:
+        """CA attendibili fuori da Windows: portachiavi di macOS, raccolta della distribuzione Linux, in mancanza certifi."""
+        radici = []
+        if sys.platform == "darwin":
+            for portachiavi in ("/System/Library/Keychains/SystemRootCertificates.keychain", "/Library/Keychains/System.keychain"):
+                try:
+                    r = subprocess.run(["/usr/bin/security", "find-certificate", "-a", "-p", portachiavi],
+                                       capture_output=True, timeout=20)
+                    if r.returncode == 0 and r.stdout:
+                        radici.extend(x509.Certificate.load(der) for _, _, der in pem.unarmor(r.stdout, multiple=True))
+                except Exception:
+                    pass
+        else:
+            for f in FILE_CA_SISTEMA:
+                if os.path.isfile(f):
+                    try:
+                        trovate = self._carica_file(f)
+                    except Exception:
+                        continue
+                    if trovate:
+                        radici.extend(trovate)
+                        break
+        if not radici:
+            try:
+                import certifi
+                radici.extend(self._carica_file(certifi.where()))
+            except Exception:
+                pass
+        return radici
 
     def ricarica(self, scarica_tsl: bool = False):
         """Ricostruisce l'archivio. La Trusted List si scarica solo con scarica_tsl (all'avvio, in sottofondo);
@@ -1019,11 +1095,9 @@ class ArchivioFiducia:
                 except Exception:
                     pass
         else:
-            try:
-                import certifi
-                radici.extend(self._carica_file(certifi.where()))
-            except Exception:
-                pass
+            if self._di_sistema is None:        # una volta per avvio: ricarica() si chiama anche dall'interfaccia
+                self._di_sistema = self._radici_di_sistema()
+            radici.extend(self._di_sistema)
         for p in IMP["radici_extra"]:
             try:
                 radici.extend(self._carica_file(p))
@@ -1607,7 +1681,7 @@ def controlli_trusted_list(cert, extra, quando, tsa=False) -> List[Controllo]:
     nome_tl, data = T("Trusted List AgID"), fmt_data(quando)
     out = []
     if not rilevanti:
-        out.append(Controllo(T("Catena di fiducia"), "ok", T("verificata sull'archivio di Windows o sulle CA aggiunte")))
+        out.append(Controllo(T("Catena di fiducia"), "ok", T("verificata sull'archivio di sistema o sulle CA aggiunte")))
         out.append(Controllo(nome_tl, "none", T("certificatore non presente nella lista"), "tl"))
     else:
         nome_ca = ((_get(ancora.subject, 'common_name') or _get(ancora.subject, 'organization_name')) if ancora is not None
@@ -1729,7 +1803,7 @@ async def _valida_cert_reale(cert, certs_busta, momento_firma, moment, marca, ts
                 emittente = _get(cert.issuer, 'common_name') or _get(cert.issuer, 'organization_name') or T("sconosciuto")
                 if 'PathBuilding' in nome_err:
                     c.append(Controllo(n_catena, "error", T("l'emittente «{nome}» non è tra le autorità attendibili "
-                                                            "(Trusted List AgID, archivio di Windows, CA aggiunte)", nome=emittente)))
+                                                            "(Trusted List AgID, archivio di sistema, CA aggiunte)", nome=emittente)))
                 else:
                     c.append(Controllo(n_catena, "error", T("non verificata: {msg}", msg=msg)))
         else:
@@ -4743,7 +4817,7 @@ class SchedaInizio(QScrollArea):
             ("fattura", T("Fatture elettroniche"), T("FatturaPA .xml e .xml.p7m"),
              [T("Apri la fattura nella verifica."), T("Espandi la riga e premi «Fattura»."), T("Cedente, numero, data e importo in un colpo d'occhio.")],
              [(T("Apri fattura…"), "documento", lambda: (app.vai(v), v.scegli_file()))]),
-            ("certificato", T("Certificati e fiducia"), T("Trusted List AgID firmata · LOTL UE · archivio di Windows"),
+            ("certificato", T("Certificati e fiducia"), T("Trusted List AgID firmata · LOTL UE · archivio di sistema"),
              [T("La Trusted List si aggiorna a ogni avvio e se ne verifica la firma."), T("Dal dettaglio apri o esporti ogni certificato."),
               T("Le CA private si aggiungono nelle Impostazioni.")],
              [(T("Impostazioni"), "ingranaggio", lambda: app.vai(app.impostazioni))]),
@@ -5001,18 +5075,6 @@ def numeri_versione(v: str) -> Tuple[int, ...]:
     while n and n[-1] == 0:
         n.pop()
     return tuple(n)
-
-
-def contesto_ssl() -> ssl.SSLContext:
-    """Certificati del sistema; se il sistema non ne fornisce (eseguibile macOS/Linux) quelli di certifi."""
-    ctx = ssl.create_default_context()
-    try:
-        if not ctx.cert_store_stats().get("x509_ca"):
-            import certifi
-            ctx.load_verify_locations(certifi.where())
-    except Exception:
-        pass
-    return ctx
 
 
 def tipo_installazione() -> Tuple[str, str]:

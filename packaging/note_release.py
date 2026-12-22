@@ -82,13 +82,13 @@ def versioni_pubblicate():
 
 def pacchetti(versione: str) -> str:
     righe = [("Windows 10/11 (x64)", f"P7MReader-{versione}-windows-x64.exe"),
-             ("macOS 12+ Apple Silicon", f"P7MReader-{versione}-macOS-arm64.dmg"),
-             ("macOS 12+ Intel", f"P7MReader-{versione}-macOS-x86_64.dmg"),
+             ("macOS 14+ Apple Silicon", f"P7MReader-{versione}-macOS-arm64.dmg"),
+             ("macOS 14+ Intel", f"P7MReader-{versione}-macOS-x86_64.dmg"),
              ("Linux x86_64 (Debian 12+, Ubuntu 22.04+, Fedora, Arch, openSUSE, RHEL/Alma/Rocky 10…)",
               f"P7MReader-{versione}-x86_64.AppImage` oppure `P7MReader-{versione}-linux-x86_64.tar.gz")]
     return "\n".join(["## Pacchetti", "", "| Sistema | File |", "|---|---|"] + [f"| {s} | `{f}` |" for s, f in righe] + [
         "", "Su macOS l'app non è firmata da Apple: al primo avvio, su macOS 15 e successivi *Impostazioni di Sistema → "
-            "Privacy e sicurezza → Apri comunque*, su macOS 12-14 *clic destro sull'app → Apri* "
+            "Privacy e sicurezza → Apri comunque*, su macOS 14 *clic destro sull'app → Apri* "
             "([istruzioni](https://github.com/KonjikiNoYami1991/P7MReader#primo-avvio-su-macos))."])
 
 

@@ -81,7 +81,7 @@ EN = {
     "copia scaricata scartata: {motivo}": "downloaded copy rejected: {motivo}",
     "copia in cache": "cached copy",
     "copia distribuita": "bundled copy",
-    "verificata sull'archivio di Windows o sulle CA aggiunte": "verified against the Windows store or the added CAs",
+    "verificata sull'archivio di sistema o sulle CA aggiunte": "verified against the system store or the added CAs",
     "certificatore non presente nella lista": "certification authority not in the list",
     "verificata fino a «{nome}»": "verified up to «{nome}»",
     "«{tsp}»: servizio {tipo} {stato} al {data}": "«{tsp}»: {tipo} service {stato} on {data}",
@@ -169,8 +169,8 @@ EN = {
     "certificato REVOCATO": "certificate REVOKED",
     "catena completa fino a «{nome}», radice non presente tra quelle attendibili (si può aggiungere in Impostazioni)":
         "complete chain up to «{nome}», root not among the trusted ones (it can be added in Settings)",
-    "l'emittente «{nome}» non è tra le autorità attendibili (Trusted List AgID, archivio di Windows, CA aggiunte)":
-        "issuer «{nome}» is not among the trusted authorities (AgID Trusted List, Windows store, added CAs)",
+    "l'emittente «{nome}» non è tra le autorità attendibili (Trusted List AgID, archivio di sistema, CA aggiunte)":
+        "issuer «{nome}» is not among the trusted authorities (AgID Trusted List, system store, added CAs)",
     "verifica parziale: {msg}": "partial verification: {msg}",
     "certificato autofirmato: nessuna autorità di certificazione attendibile ne garantisce l'identità":
         "self-signed certificate: no trusted certification authority vouches for the identity",
@@ -498,7 +498,7 @@ EN = {
     "Espandi la riga e premi «Fattura».": "Expand the row and press «Invoice».",
     "Cedente, numero, data e importo in un colpo d'occhio.": "Supplier, number, date and amount at a glance.",
     "Certificati e fiducia": "Certificates and trust",
-    "Trusted List AgID firmata · LOTL UE · archivio di Windows": "Signed AgID Trusted List · EU LOTL · Windows store",
+    "Trusted List AgID firmata · LOTL UE · archivio di sistema": "Signed AgID Trusted List · EU LOTL · system store",
     "La Trusted List si aggiorna a ogni avvio e se ne verifica la firma.": "The Trusted List is updated at every start and its signature is verified.",
     "Dal dettaglio apri o esporti ogni certificato.": "Open or export any certificate from the details.",
     "Le CA private si aggiungono nelle Impostazioni.": "Private CAs can be added in Settings.",

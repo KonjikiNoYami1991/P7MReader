@@ -13,6 +13,7 @@ on:
       - "P7MReader.py"
       - "P7MReader.spec"
       - "traduzioni_en.py"
+      - "requirements*.txt"
       - "build_p7mreader.sh"
       - "packaging/**"
       - "README.md"

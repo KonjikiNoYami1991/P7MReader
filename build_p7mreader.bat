@@ -13,7 +13,7 @@ if /i "%~1"=="onedir" set "P7M_ONEDIR=1"
 
 echo.
 echo [1/4] Installo/aggiorno le dipendenze...
-python -m pip install --upgrade pyinstaller PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+python -m pip install -r requirements-build.txt
 if errorlevel 1 goto errore
 python packaging\aggiorna_tsl.py
 

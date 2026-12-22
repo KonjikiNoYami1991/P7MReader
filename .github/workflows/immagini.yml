@@ -19,10 +19,10 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: "3.15"
 
       - name: Dipendenze
-        run: python -m pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+        run: python -m pip install -r requirements.txt
 
       - name: Screenshot (italiano e inglese) e social preview
         shell: bash

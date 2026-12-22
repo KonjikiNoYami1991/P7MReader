@@ -30,6 +30,7 @@ Per ogni firma applica i requisiti dell'**art. 32 eIDAS** voce per voce, dà l'e
 - [Aggiornamenti](#aggiornamenti)
 - [Il motore di verifica](#il-motore-di-verifica)
   - [Una Trusted List di cui fidarsi](#una-trusted-list-di-cui-fidarsi)
+  - [Lo stesso motore in PostaReader](#lo-stesso-motore-in-postareader)
 - [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas)
   - [Rapporto di convalida ETSI, anche firmato](#rapporto-di-convalida-etsi-anche-firmato)
   - [Note informative: verifica tecnica e convalida qualificata](#note-informative-verifica-tecnica-e-convalida-qualificata)
@@ -48,7 +49,7 @@ Dalla pagina **[Releases](https://github.com/KonjikiNoYami1991/P7MReader/release
 | Sistema | File | Note |
 |---|---|---|
 | Windows 11 (anche 10) | `P7MReader-<versione>-windows-x64.exe` | Un solo eseguibile, nessuna installazione |
-| macOS 12+ fino a macOS 26 Tahoe (Apple Silicon / Intel) | `P7MReader-<versione>-macOS-arm64.dmg` / `-x86_64.dmg` | App non firmata: vedi [primo avvio su macOS](#primo-avvio-su-macos) |
+| macOS 14+ fino a macOS 26 Tahoe (Apple Silicon / Intel) | `P7MReader-<versione>-macOS-arm64.dmg` / `-x86_64.dmg` | App non firmata: vedi [primo avvio su macOS](#primo-avvio-su-macos) |
 | Linux x86_64 | `P7MReader-<versione>-x86_64.AppImage` oppure `-linux-x86_64.tar.gz` | Vedi [Linux](#linux) qui sotto |
 
 ### Primo avvio su macOS
@@ -56,7 +57,7 @@ Dalla pagina **[Releases](https://github.com/KonjikiNoYami1991/P7MReader/release
 L'app non è firmata da uno sviluppatore registrato Apple, quindi il primo avvio va autorizzato una volta:
 
 - **macOS 15 Sequoia e successivi** (compreso macOS 26 Tahoe): apri l'app, chiudi l'avviso, poi *Impostazioni di Sistema → Privacy e sicurezza → Apri comunque* e conferma. Il vecchio *clic destro → Apri* qui non funziona più.
-- **macOS 12-14**: *clic destro sull'app → Apri → Apri*.
+- **macOS 14**: *clic destro sull'app → Apri → Apri*.
 
 In alternativa, dal Terminale, dopo averla copiata in Applicazioni:
 
@@ -279,7 +280,7 @@ python3 -m venv .venv
 ```
 
 ```bash
-.venv/bin/pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+.venv/bin/pip install -r requirements.txt
 ```
 
 ```bash
@@ -299,7 +300,7 @@ uv venv --python 3.13 .venv
 ```
 
 ```bash
-uv pip install --python .venv PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+uv pip install --python .venv -r requirements.txt
 ```
 
 Poi si avvia come sopra, con `.venv/bin/python P7MReader.py`.
@@ -310,7 +311,7 @@ Poi si avvia come sopra, con `.venv/bin/python P7MReader.py`.
 mkdir -p ~/.local/bin && printf '#!/bin/sh\nexec "%s/.venv/bin/python" "%s/P7MReader.py" "$@"\n' "$PWD" "$PWD" > ~/.local/bin/p7mreader && chmod +x ~/.local/bin/p7mreader
 ```
 
-**Aggiornare**: `git pull` nella cartella, poi di nuovo il comando `pip install` con `--upgrade`.
+**Aggiornare**: `git pull` nella cartella, poi di nuovo il comando `pip install -r requirements.txt`: le versioni delle librerie sono quelle provate con quella versione del programma.
 
 ### Se il programma non si apre
 
@@ -378,7 +379,7 @@ Per ogni firma (e controfirma) vengono eseguiti e mostrati questi controlli:
 | **Legame firma-certificato** | Attributo `signing-certificate` (CAdES/PAdES) o `SigningCertificate` (XAdES) |
 | **Marca temporale** | Token RFC 3161 verificato davvero: impronta, firma del token, certificato della TSA. Se è valida, la firma si valuta **a quella data**; viene indicato se la marca è **qualificata eIDAS** |
 | **Validità del certificato** | Alla data della marca, oppure (opzione) alla data di firma dichiarata per i certificati scaduti |
-| **Catena di fiducia** | Fino a una radice della Trusted List AgID, dell'archivio di Windows o delle CA aggiunte; i certificati intermedi mancanti si scaricano dall'AIA |
+| **Catena di fiducia** | Fino a una radice della Trusted List AgID, dell'archivio di sistema (Windows, portachiavi di macOS, raccolta CA della distribuzione Linux) o delle CA aggiunte; i certificati intermedi mancanti si scaricano dall'AIA |
 | **Trusted List AgID** | Stato del certificatore **alla data della firma**, usando lo storico della lista (servizi poi ritirati o sospesi vengono segnalati) |
 | **Qualificazione eIDAS** | QcStatements del certificato + qualificazioni della Trusted List (QSCD, firma o sigillo, criteri di policy): **firma elettronica qualificata (QES)**, sigillo qualificato, firma avanzata con certificato qualificato, firma remota… |
 | **Revoca** | OCSP/CRL (soft-fail: se i server non rispondono l'esito diventa *Attenzione* e lo dice) |
@@ -395,6 +396,15 @@ La Trusted List AgID si scarica a ogni avvio (con copia in cache e copia inclusa
 3. se la lista è scaduta (*NextUpdate* superato) viene segnalato.
 
 Una copia scaricata con firma non valida o firmatario sconosciuto viene scartata; una copia locale alterata non viene mai caricata. Lo stato è visibile in *Impostazioni → Radici attendibili* e nella barra di stato.
+
+### Lo stesso motore in PostaReader
+
+**[PostaReader](https://github.com/KonjikiNoYami1991/PostaReader)**, il programma fratello per leggere la posta archiviata (export Zimbra/Carbonio, `.eml`, `.msg`, `.pst`, `.mbox`), verifica gli allegati firmati con questo stesso motore: stesse regole, stessi esiti, stesso rapporto ETSI. Se P7MReader è installato sullo stesso computer, PostaReader ne legge (senza modificarle) le impostazioni di verifica: controllo della revoca, convalida rigorosa, CA aggiunte.
+
+| Ti serve | Programma |
+|---|---|
+| Verificare o estrarre file firmati, anche a migliaia | **P7MReader** |
+| Leggere, cercare ed esportare in PDF la posta archiviata, con gli allegati firmati già verificati | **PostaReader** |
 
 ## Convalida secondo l'art. 32 eIDAS
 
@@ -525,7 +535,7 @@ I certificatori (QTSP) italiani distribuiscono gratuitamente un proprio programm
 Richiede **Python 3.12+** (testato con 3.13, 3.14 e 3.15). Su Linux segui la guida [avvio da sorgente su Linux](#avvio-da-sorgente-su-linux), con i pacchetti di sistema per ogni distribuzione.
 
 ```bash
-pip install PyQt6 pyhanko pyhanko-certvalidator asn1crypto cryptography lxml certifi tzdata
+pip install -r requirements.txt
 ```
 
 ```bash
@@ -552,7 +562,8 @@ macOS e Linux (`.app` + `.dmg`, oppure AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.0`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`) e quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`).
+Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.1`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`), quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`) e quella di radici di sistema e HTTPS (`packaging/prova_fiducia.py`).
+Le librerie sono a versione fissa: `requirements.txt` per il programma, `requirements-build.txt` per compilare; build e prove usano solo quei file.
 A ogni compilazione la copia inclusa della Trusted List AgID viene sostituita con quella ufficiale, se più recente (`packaging/aggiorna_tsl.py`); senza rete resta quella presente.
 Il testo della release è la sezione della versione nel changelog in testa a `P7MReader.py` (`packaging/note_release.py`); per riscrivere le note di una release già pubblicata c'è il workflow *Note delle release*. Rilanciare *Build* con il tag di una release esistente ricompila il commit di quel tag e ne sostituisce pacchetti, impronte e note. Il workflow *Pulizia release* elimina tutte le release tranne una (con i loro tag); senza la parola `ELIMINA` nel campo di conferma fa solo una prova a vuoto.
 L'indice all'inizio dei README si rigenera con `python packaging/genera_indice_readme.py` dopo aver aggiunto o rinominato una sezione; la build controlla che sia aggiornato e che nessun link interno sia rotto. Il workflow *Immagini* rifà screenshot e social preview dal programma vero.
@@ -567,7 +578,7 @@ L'indice all'inizio dei README si rigenera con `python packaging/genera_indice_r
 
 Su macOS e Linux la cartella è `~/.config/P7MReader`.
 
-**Connessioni di rete**: solo verso la Trusted List AgID, la LOTL della Commissione europea, i server OCSP/CRL/AIA indicati nei certificati e, per gli [aggiornamenti](#aggiornamenti), GitHub. I documenti non vengono mai inviati da nessuna parte.
+**Connessioni di rete**: solo verso la Trusted List AgID, la LOTL della Commissione europea, i server OCSP/CRL/AIA indicati nei certificati e, per gli [aggiornamenti](#aggiornamenti), GitHub. I documenti non vengono mai inviati da nessuna parte. Spegnere *Controllo revoca OCSP / CRL* ferma le richieste OCSP e CRL, non lo scaricamento dei certificati intermedi (AIA) che mancano nella firma.
 
 ## Licenza
 
