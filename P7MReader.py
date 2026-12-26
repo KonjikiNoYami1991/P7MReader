@@ -1,5 +1,5 @@
 """
-P7MReader 3.3.1 - Verifica firme digitali ed estrazione documenti
+P7MReader 3.3.2 - Verifica firme digitali ed estrazione documenti
 Supporto: CAdES (.p7m, .p7s, anche annidati / base64), PAdES (.pdf), XAdES (.xml, fatture elettroniche)
 
 Uso:    python P7MReader.py [file o cartelle...]      python P7MReader.py --selftest
@@ -7,6 +7,14 @@ Build:  build_p7mreader.bat  (PyInstaller, P7MReader.spec)
 Dipendenze: python -m pip install -r requirements.txt
 
 Changelog
+3.3.2 (2026-12-26)
+- Sicurezza: pyhanko-certvalidator 0.33.2, la libreria che convalida i certificati. La firma delle liste di revoca (CRL)
+  si controlla anche quando la lista riguarda il certificato di chi l'ha emessa; una lista firmata da un soggetto non
+  autorizzato dalla CA non viene accettata; certificati e liste si distinguono dall'impronta e non dal valore della firma,
+  che si puo' copiare; i vincoli della CA sui nomi DNS si applicano anche se vuoti o con il punto iniziale
+- Le regole di verifica di P7MReader non cambiano: un esito puo' essere diverso solo nei casi qui sopra. Le altre
+  librerie erano gia' le piu' recenti
+
 3.3.1 (2026-12-22)
 - Motore delle firme allineato a PostaReader, il programma fratello che usa lo stesso motore: gli esiti si calcolano
   con le stesse regole di prima, cambiano le radici attendibili e i download su macOS e Linux
@@ -170,7 +178,7 @@ for _nome_log in ("pyhanko", "pyhanko_certvalidator"):      # gli esiti li gesti
     logging.getLogger(_nome_log).setLevel(logging.CRITICAL)
 
 APP_NAME = "P7MReader"
-APP_VERSION = "3.3.1"
+APP_VERSION = "3.3.2"
 ESTENSIONI_VERIFICA = ('.p7m', '.p7s', '.pdf', '.xml')
 ESTENSIONI_ESTRAI = ('.p7m',)
 MAX_ANNIDAMENTO = 6

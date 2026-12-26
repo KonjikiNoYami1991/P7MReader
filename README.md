@@ -562,7 +562,7 @@ macOS e Linux (`.app` + `.dmg`, oppure AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.1`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`), quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`) e quella di radici di sistema e HTTPS (`packaging/prova_fiducia.py`).
+Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.2`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`), quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`) e quella di radici di sistema e HTTPS (`packaging/prova_fiducia.py`).
 Le librerie sono a versione fissa: `requirements.txt` per il programma, `requirements-build.txt` per compilare; build e prove usano solo quei file.
 A ogni compilazione la copia inclusa della Trusted List AgID viene sostituita con quella ufficiale, se più recente (`packaging/aggiorna_tsl.py`); senza rete resta quella presente.
 Il testo della release è la sezione della versione nel changelog in testa a `P7MReader.py` (`packaging/note_release.py`); per riscrivere le note di una release già pubblicata c'è il workflow *Note delle release*. Rilanciare *Build* con il tag di una release esistente ricompila il commit di quel tag e ne sostituisce pacchetti, impronte e note. Il workflow *Pulizia release* elimina tutte le release tranne una (con i loro tag); senza la parola `ELIMINA` nel campo di conferma fa solo una prova a vuoto.
