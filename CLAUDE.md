@@ -63,6 +63,7 @@ export QT_QPA_PLATFORM=offscreen
 python P7MReader.py --selftest
 python packaging/prova_convalida.py       # art. 32, esiti ETSI, rapporto firmato
 python packaging/prova_fiducia.py         # radici di sistema, file di CA, HTTPS
+python packaging/prova_motore.py          # marche non attendibili, esiti conservati, PDF certificati, estrazione
 python packaging/prova_aggiornamento.py   # aggiornatore, con un server locale
 python packaging/genera_indice_readme.py --controlla
 ```

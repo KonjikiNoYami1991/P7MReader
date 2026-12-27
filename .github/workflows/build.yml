@@ -148,6 +148,13 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python packaging/prova_convalida.py
 
+      - name: Prova del motore (marche non attendibili, esiti conservati, PDF certificati, estrazione)
+        timeout-minutes: 10
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python packaging/prova_motore.py
+
       - uses: actions/upload-artifact@v7
         with:
           name: P7MReader-${{ matrix.nome }}

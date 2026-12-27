@@ -377,7 +377,7 @@ For every signature (and countersignature) these checks are performed and shown:
 |---|---|
 | **Document integrity** | Content digest and cryptographic signature (RSA, RSA-PSS, ECDSA, EdDSA). For PDFs also **changes after signing**; for XAdES references, transforms and `SignedInfo` |
 | **Signature-certificate binding** | `signing-certificate` attribute (CAdES/PAdES) or `SigningCertificate` (XAdES) |
-| **Timestamp** | RFC 3161 token truly verified: digest, token signature, TSA certificate. When valid, the signature is assessed **at that date**; an **eIDAS qualified** timestamp is reported as such |
+| **Timestamp** | RFC 3161 token truly verified: digest, token signature, TSA certificate up to a trusted root. When valid, the signature is assessed **at that date**; an **eIDAS qualified** timestamp is reported as such |
 | **Certificate validity** | At the timestamp date or (optionally) at the claimed signing date for expired certificates |
 | **Chain of trust** | Up to a root in the AgID Trusted List, the system store (Windows, macOS keychain, the Linux distribution's CA bundle) or the CAs you added; missing intermediates are downloaded via AIA |
 | **AgID Trusted List** | Status of the certification authority **at signing time**, using the list history (services later withdrawn or suspended are reported) |
@@ -565,7 +565,7 @@ macOS and Linux (`.app` + `.dmg`, or AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.3.2`) is pushed, for Windows, macOS and Linux. Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`), the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`) and the system roots and HTTPS test (`packaging/prova_fiducia.py`).
+Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.3.3`) is pushed, for Windows, macOS and Linux. Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`), the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`), the system roots and HTTPS test (`packaging/prova_fiducia.py`) and the engine test on untrusted time-stamps, cached outcomes, certified PDFs and extraction (`packaging/prova_motore.py`).
 Library versions are pinned: `requirements.txt` for the program, `requirements-build.txt` for building; builds and tests use only those files.
 On every build the bundled copy of the AgID Trusted List is replaced with the official one if it is newer (`packaging/aggiorna_tsl.py`); without a network the existing copy is kept.
 The release text is the version's section of the changelog at the top of `P7MReader.py` (`packaging/note_release.py`); to rewrite the notes of a release already published there is the *Note delle release* workflow. Running *Build* again with the tag of an existing release rebuilds that tag's commit and replaces its packages, fingerprints and notes. The *Pulizia release* workflow deletes every release but one (with their tags); without the word `ELIMINA` in the confirmation field it only does a dry run.

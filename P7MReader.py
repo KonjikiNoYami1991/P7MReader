@@ -1,5 +1,5 @@
 """
-P7MReader 3.3.2 - Verifica firme digitali ed estrazione documenti
+P7MReader 3.3.3 - Verifica firme digitali ed estrazione documenti
 Supporto: CAdES (.p7m, .p7s, anche annidati / base64), PAdES (.pdf), XAdES (.xml, fatture elettroniche)
 
 Uso:    python P7MReader.py [file o cartelle...]      python P7MReader.py --selftest
@@ -7,6 +7,22 @@ Build:  build_p7mreader.bat  (PyInstaller, P7MReader.spec)
 Dipendenze: python -m pip install -r requirements.txt
 
 Changelog
+3.3.3 (2026-12-27)
+- Sicurezza: una marca temporale vale come data certa solo se il certificato di chi l'ha emessa arriva a una radice
+  attendibile. Prima bastava una marca creata da un'autorita' inventata per far risultare "Verificato" un documento
+  firmato con un certificato revocato o scaduto; ora la marca e' segnalata e la firma si valuta senza
+- Sicurezza: prima di aprire un contenuto che puo' eseguire codice (.exe, .js, .lnk, file di Office con macro...) si chiede
+  conferma, come in PostaReader
+- Corretto: "Estrai..." non puo' piu' svuotare il .p7m originale scelto per sbaglio come destinazione; se l'estrazione
+  non riesce anche un file esistente resta com'era
+- Corretto: l'esito non dipende piu' dall'ordine dei file (un .p7m senza certificato intermedio faceva risultare non validi
+  anche gli altri dello stesso firmatario); una verifica fatta senza rete si ripete davvero quando la rete torna
+- Corretto: in un PDF certificato le modifiche che il firmatario non ha ammesso danno "Non valido" e non "Attenzione"
+- Corretto: le firme XML con InclusiveNamespaces PrefixList (exc-c14n) non risultano piu' alterate; delle firme XAdES con piu'
+  marche si legge quella della firma e non una marca di altro tipo
+- Corretto: nei report CSV i testi che iniziano con = + - @ non diventano formule in Excel
+- packaging/prova_motore.py: prova di questi casi nella build
+
 3.3.2 (2026-12-26)
 - Sicurezza: pyhanko-certvalidator 0.33.2, la libreria che convalida i certificati. La firma delle liste di revoca (CRL)
   si controlla anche quando la lista riguarda il certificato di chi l'ha emessa; una lista firmata da un soggetto non
@@ -178,7 +194,7 @@ for _nome_log in ("pyhanko", "pyhanko_certvalidator"):      # gli esiti li gesti
     logging.getLogger(_nome_log).setLevel(logging.CRITICAL)
 
 APP_NAME = "P7MReader"
-APP_VERSION = "3.3.2"
+APP_VERSION = "3.3.3"
 ESTENSIONI_VERIFICA = ('.p7m', '.p7s', '.pdf', '.xml')
 ESTENSIONI_ESTRAI = ('.p7m',)
 MAX_ANNIDAMENTO = 6
@@ -346,6 +362,24 @@ def tipo_documento(nome: str) -> str:
             break
         n = n[:m.start()].rstrip(' .')
     return os.path.splitext(n)[1].lower()
+
+
+# estensioni che possono eseguire codice: prima di aprirle si chiede conferma (stesso elenco di PostaReader)
+ESTENSIONI_PERICOLOSE = {
+    '.exe', '.bat', '.cmd', '.com', '.scr', '.pif', '.msi', '.dll', '.cpl', '.lnk',
+    '.js', '.jse', '.vbs', '.vbe', '.wsf', '.wsh', '.ps1', '.hta', '.jar', '.reg',
+    '.url', '.website', '.chm', '.msc', '.xll', '.jnlp', '.appref-ms', '.application', '.settingcontent-ms', '.gadget',
+    '.msp', '.mst', '.msix', '.msixbundle', '.appx', '.appxbundle', '.appinstaller', '.scf', '.library-ms', '.search-ms',
+    '.psm1', '.psd1', '.ps1xml', '.ws', '.wsc', '.sct', '.inf', '.iso', '.img', '.vhd', '.vhdx',
+    '.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.ppam', '.ade', '.adp', '.mde', '.accde',   # Office con macro
+    '.sh', '.bash', '.zsh', '.run', '.bin', '.appimage', '.desktop', '.deb', '.rpm', '.py', '.pyw', '.pl',  # Linux
+    '.app', '.command', '.tool', '.pkg', '.mpkg', '.dmg', '.workflow', '.scpt', '.applescript', '.terminal',  # macOS
+}
+
+
+def e_pericoloso(nome: str) -> bool:
+    """Vale il nome con cui il file viene aperto: Windows ignora punti e spazi finali."""
+    return os.path.splitext(nome.rstrip(' .').lower())[1] in ESTENSIONI_PERICOLOSE
 
 
 def supportato(nome: str, estensioni=ESTENSIONI_VERIFICA) -> bool:
@@ -1009,6 +1043,11 @@ def carica_tsl(online: bool):
     return [], {}, T("Trusted List AgID non disponibile (nessuna rete e nessuna copia locale valida)"), "\n".join(rifiuti)
 
 
+# secondi in cui si riusa un esito che la rete assente puo' aver peggiorato (server muto, certificato non scaricato): basta a
+# non ripetere le attese su mille file dello stesso firmatario, ma quando la rete torna la verifica si rifa' davvero
+DURATA_ESITI_PROVVISORI = 30
+
+
 class ArchivioFiducia:
     """Radici attendibili: Trusted List AgID (eIDAS) + archivio di sistema + CA aggiunte dall'utente."""
 
@@ -1159,15 +1198,16 @@ class ArchivioFiducia:
         return [], None
 
     def scarica(self, url: str) -> Optional[bytes]:
-        if url in self.cache_http:
-            return self.cache_http[url]
+        dati, scade = self.cache_http.get(url, (None, 0))
+        if dati is not None or time.monotonic() < scade:
+            return dati
         dati = None
         if url.lower().startswith(("http://", "https://")):
             try:
                 dati = _scarica_url(url, timeout=6)
             except Exception:
                 dati = None
-        self.cache_http[url] = dati
+        self.cache_http[url] = (dati, time.monotonic() + DURATA_ESITI_PROVVISORI)
         return dati
 
     @staticmethod
@@ -1502,6 +1542,10 @@ async def verifica_marca(token, dati_marcati: Optional[bytes]) -> Tuple[Optional
         peggiore = next((c for c in controlli if c.stato == "error"), None)
         if peggiore is not None:
             return False, quando, tsa, T("certificato TSA non attendibile: {motivo}", motivo=peggiore.dettaglio)
+        if not any(c.nome == T("Catena di fiducia") and c.stato == "ok" for c in controlli):
+            # senza una catena fino a una radice attendibile chiunque potrebbe scrivere la data che vuole: niente data certa
+            motivo = next((c.dettaglio for c in controlli if c.stato == "warn"), T("sconosciuto"))
+            return None, quando, tsa, T("certificato TSA non attendibile: {motivo}", motivo=motivo)
         if any(c.codice == "qualificazione" and c.stato == "ok" for c in controlli):
             return True, quando, tsa, T("marca temporale qualificata eIDAS emessa da {tsa} il {data}", tsa=tsa or "TSA", data=fmt_dt(quando))
         return True, quando, tsa, T("marca valida emessa da {tsa} il {data}", tsa=tsa or "TSA", data=fmt_dt(quando))
@@ -1864,15 +1908,19 @@ async def valida_certificato(cert, certs_busta, momento_firma, marca=None, tsa=F
         moment = momento_firma
     else:
         moment = None
-    chiave = (hashlib.sha256(cert.dump()).hexdigest(), moment.isoformat() if moment else "", bool(IMP["revoca"]), bool(marca), tsa)
+    # anche i certificati della busta: la catena puo' dipendere dagli intermedi che un file contiene e un altro no
+    busta = frozenset(hashlib.sha256(c.dump()).digest() for c in certs_busta)
+    chiave = (hashlib.sha256(cert.dump()).hexdigest(), moment.isoformat() if moment else "", bool(IMP["revoca"]), bool(marca), tsa, busta)
     async with ARCHIVIO.lock_chiave(chiave):
-        if chiave in ARCHIVIO.cache_validazione:
-            prima, dopo, extra, valido = ARCHIVIO.cache_validazione[chiave]
+        if chiave in ARCHIVIO.cache_validazione and time.monotonic() < ARCHIVIO.cache_validazione[chiave][4]:
+            prima, dopo, extra, valido, _scade = ARCHIVIO.cache_validazione[chiave]
         else:
             prima, dopo, extra, valido = await _valida_cert_reale(cert, certs_busta, momento_firma, moment, marca, tsa)
             if len(ARCHIVIO.cache_validazione) > 3000:
                 ARCHIVIO.cache_validazione.clear()
-            ARCHIVIO.cache_validazione[chiave] = (prima, dopo, extra, valido)
+            certo = valido and not any(x.stato == "warn" for x in dopo)      # il resto puo' dipendere dalla rete assente
+            ARCHIVIO.cache_validazione[chiave] = (prima, dopo, extra, valido,
+                                                  float("inf") if certo else time.monotonic() + DURATA_ESITI_PROVVISORI)
     if not valido:
         return [Controllo(x.nome, x.stato, x.dettaglio, x.codice) for x in prima]
     # la Trusted List si valuta alla data piu' affidabile: marca verificata, poi data dichiarata, poi oggi
@@ -2333,6 +2381,8 @@ def descrivi_modifiche(status) -> Tuple[str, str]:
     if cov == 'ENTIRE_REVISION':
         if lvl in (None, 'NONE'):
             return "ok", T("Documento non modificato dopo la firma")
+        if getattr(status, 'docmdp_ok', None) is False:
+            return "error", T("Il documento contiene modifiche che il firmatario non ha ammesso")
         if lvl in ('LTA_UPDATES', 'FORM_FILLING', 'ANNOTATIONS'):
             etichette = {'LTA_UPDATES': T("aggiornamenti di validazione a lungo termine"),
                          'FORM_FILLING': T("compilazione di moduli"), 'ANNOTATIONS': T("annotazioni")}
@@ -2535,8 +2585,18 @@ def _parser_xml():
     return etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True, remove_blank_text=False)
 
 
-def _c14n(nodo, alg: str) -> bytes:
-    return etree.tostring(nodo, method="c14n", exclusive="xml-exc-c14n" in alg, with_comments=alg.endswith("WithComments"))
+def _prefissi_c14n(metodo) -> Optional[List[str]]:
+    """PrefixList di InclusiveNamespaces (exc-c14n): prefissi da trattare come nella forma canonica inclusiva."""
+    for e in (metodo if metodo is not None else []):
+        if isinstance(e.tag, str) and _loc(e.tag) == "InclusiveNamespaces":
+            return e.get("PrefixList", "").split() or None
+    return None
+
+
+def _c14n(nodo, alg: str, prefissi: Optional[List[str]] = None) -> bytes:
+    esclusiva = "xml-exc-c14n" in alg
+    return etree.tostring(nodo, method="c14n", exclusive=esclusiva, with_comments=alg.endswith("WithComments"),
+                          inclusive_ns_prefixes=prefissi if esclusiva else None)
 
 
 def _togli_nodo(el):
@@ -2584,6 +2644,7 @@ def _verifica_riferimento(rif, sig_indice: int, dati: bytes) -> Tuple[Optional[b
             return False, T("elemento «{id}» firmato non trovato", id=ident), False
         nodo, copre = ids[ident], ids[ident] is radice
     c14n_alg = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315"
+    prefissi = None
     trasf = rif.find(_DS + "Transforms")
     for t in (trasf if trasf is not None else []):
         if not isinstance(t.tag, str):
@@ -2592,7 +2653,7 @@ def _verifica_riferimento(rif, sig_indice: int, dati: bytes) -> Tuple[Optional[b
         if alg.endswith("#enveloped-signature"):
             _togli_nodo(firma)
         elif "c14n" in alg:
-            c14n_alg = alg
+            c14n_alg, prefissi = alg, _prefissi_c14n(t)
         elif alg.endswith("REC-xpath-19991116") or alg.endswith("xmldsig-filter2"):
             testo = " ".join((x.text or "") for x in t if isinstance(x.tag, str))
             if "Signature" not in testo or not ("not(" in testo or any(x.get("Filter") == "subtract" for x in t if isinstance(x.tag, str))):
@@ -2605,8 +2666,10 @@ def _verifica_riferimento(rif, sig_indice: int, dati: bytes) -> Tuple[Optional[b
     algo = _alg_hash_xml(dm.get("Algorithm", "")) if dm is not None else None
     if algo is None or dv is None:
         return None, T("algoritmo di impronta non supportato"), False
-    calcolata = hashlib.new(algo, _c14n(nodo, c14n_alg)).digest()
+    calcolata = hashlib.new(algo, _c14n(nodo, c14n_alg, prefissi)).digest()
     if calcolata != base64.b64decode("".join((dv.text or "").split())):
+        if "#default" in (prefissi or ()):         # lxml non applica questo prefisso: differenza forse solo di forma
+            return None, T("trasformazione non supportata ({alg})", alg="PrefixList #default"), copre
         return False, T("l'impronta del riferimento «{uri}» non corrisponde: documento alterato", uri=uri or T("documento")), copre
     return True, "", copre
 
@@ -2632,7 +2695,7 @@ def verifica_xmldsig(firma, radice, dati: bytes, cert) -> Tuple[Optional[bool], 
             copre = copre or c
         c14n_alg = si.find(_DS + "CanonicalizationMethod").get("Algorithm", "")
         alg_uri = si.find(_DS + "SignatureMethod").get("Algorithm", "")
-        canonico = _c14n(si, c14n_alg)
+        canonico = _c14n(si, c14n_alg, _prefissi_c14n(si.find(_DS + "CanonicalizationMethod")))
         valore = base64.b64decode("".join((sv.text or "").split()))
         chiave = serialization.load_der_public_key(cert['tbs_certificate']['subject_public_key_info'].dump())
         nome_h = next((n for n in ("sha3-256", "sha3-384", "sha3-512", "sha224", "sha256", "sha384", "sha512", "sha1") if n in alg_uri.lower()), None)
@@ -2735,13 +2798,14 @@ async def analizza_xml(ris: RisultatoDoc, valida: bool = True):
         fi.controlli.append(legame)
         msg_marca = ""
         for e in firma.iter():
-            if isinstance(e.tag, str) and _loc(e.tag) == "EncapsulatedTimeStamp" and e.text:
+            if isinstance(e.tag, str) and _loc(e.tag) == "EncapsulatedTimeStamp" and e.text and \
+                    any(_loc(x.tag) == "SignatureTimeStamp" for x in e.iterancestors()):   # non le marche di contenuto o d'archivio
                 try:
                     token = cms.ContentInfo.load(base64.b64decode("".join(e.text.split())))
                     cm = next((x for x in e.getparent() if isinstance(x.tag, str) and _loc(x.tag) == "CanonicalizationMethod"), None)
                     alg = cm.get("Algorithm", "") if cm is not None else ""
                     sv = firma.find(_DS + "SignatureValue")
-                    fi.marca_valida, istante, fi.marca_tsa, msg_marca = await verifica_marca(token, _c14n(sv, alg))
+                    fi.marca_valida, istante, fi.marca_tsa, msg_marca = await verifica_marca(token, _c14n(sv, alg, _prefissi_c14n(cm)))
                     fi.marca_temporale = istante
                 except Exception as ex:
                     fi.marca_valida, msg_marca = None, T("marca non leggibile ({errore})", errore=type(ex).__name__)
@@ -2846,6 +2910,14 @@ def report_testuale(r: RisultatoDoc) -> str:
     return "\n".join(L)
 
 
+def cella_csv(v):
+    """Testo di una cella CSV: Excel eseguirebbe come formula quello che inizia con = + - @, e nomi e oggetti li scrive chi
+    ha creato il documento. L'apostrofo davanti lo lascia testo; numeri e telefoni ("+39 06...") restano come sono."""
+    if isinstance(v, str) and (v[:1] in ("=", "@", "\t", "\r") or v[:1] in ("+", "-") and not re.fullmatch(r"[+-][\d\s().,/-]*", v)):
+        return "'" + v
+    return v
+
+
 def esporta_csv(risultati: List[RisultatoDoc], path: str):
     with open(path, 'w', newline='', encoding='utf-8-sig') as f:
         w = csv.writer(f, delimiter=';')
@@ -2859,10 +2931,10 @@ def esporta_csv(risultati: List[RisultatoDoc], path: str):
             base = [r.nome, r.percorso, r.formato, r.dimensione, r.sha256, etichetta_doc(r), r.esito,
                     ETICHETTA_ESTRAZIONE[r.estr_esito] if r.estr_esito else "", r.estr_dettaglio, len(r.firme)]
             if not r.firme:
-                w.writerow(base + [""] * 22)
+                w.writerow([cella_csv(x) for x in base] + [""] * 22)
             for fi in r.firme:
                 qualif = next((c.dettaglio for c in fi.controlli if c.codice == "qualificazione"), "")
-                w.writerow(base + [T(fi.tipo), fi.firmatario, fi.identificativo, fi.organizzazione, fmt_data(fi.data_firma),
+                w.writerow([cella_csv(x) for x in base + [T(fi.tipo), fi.firmatario, fi.identificativo, fi.organizzazione, fmt_data(fi.data_firma),
                                    fmt_ora(fi.data_firma) if fi.data_firma else "", fi.fonte_data,
                                    fmt_dt(fi.marca_temporale) if fi.marca_temporale else "",
                                    {True: T("sì"), False: T("no"), None: ""}[fi.marca_valida],
@@ -2871,7 +2943,7 @@ def esporta_csv(risultati: List[RisultatoDoc], path: str):
                                    qualif, f"{etichetta_firma(fi)} - {fi.esito}",
                                    " | ".join(f"{c.nome}: {c.dettaglio}" for c in fi.controlli),
                                    fi.indicazione, fi.sotto_indicazione, fi.qualifica, fi.articolo, fi.conclusione,
-                                   " | ".join(f"{r.codice.replace('art32.', '')}) {STATO_CONTROLLO[r.stato]}: {r.nome}" for r in fi.requisiti)])
+                                   " | ".join(f"{r.codice.replace('art32.', '')}) {STATO_CONTROLLO[r.stato]}: {r.nome}" for r in fi.requisiti)]])
 
 
 AVVERTENZA_CONVALIDA = T("Convalida tecnica eseguita secondo i requisiti dell'art. 32 (e 32 bis, 40) del Regolamento (UE) 910/2014 "
@@ -4590,15 +4662,26 @@ class PannelloLotto(QWidget):
             if r.formato == "CAdES" and not r.errore and not (r.estr_esito in ("ok", "duplicato") and r.originale_eliminato):
                 dati = leggi_contenuto_p7m(r.percorso)
                 tmp = os.path.join(tempfile.gettempdir(), f"p7m_{r.sha256[:8]}_{r.nome_contenuto or T('documento')}")
+                if not self._conferma_apertura(tmp):
+                    return
                 with open(tmp, 'wb') as f:
                     f.write(dati)
                 apri_con_sistema(tmp)
             elif r.estr_esito in ("ok", "duplicato"):
-                apri_con_sistema(r.estr_dettaglio)
+                if self._conferma_apertura(r.estr_dettaglio):
+                    apri_con_sistema(r.estr_dettaglio)
             else:
                 apri_con_sistema(r.percorso)
         except Exception as e:
             avviso(self, "Errore", T("Impossibile aprire il file: {errore}", errore=e), "error")
+
+    def _conferma_apertura(self, percorso: str) -> bool:
+        if not e_pericoloso(percorso):
+            return True
+        si, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        return QMessageBox.warning(self, T("Contenuto potenzialmente pericoloso"),
+                                   T("«{nome}» può eseguire codice sul tuo computer. Lo apro comunque?", nome=os.path.basename(percorso)),
+                                   si | no, no) == si
 
     def estrai_singolo(self, r: RisultatoDoc):
         iniziale = os.path.join(os.path.dirname(r.percorso), r.nome_contenuto or pulisci_nome_file_globale(r.nome))
@@ -4606,8 +4689,17 @@ class PannelloLotto(QWidget):
         if not p:
             return
         try:
-            with open(p, 'wb') as f:
-                f.write(leggi_contenuto_p7m(r.percorso))
+            if os.path.exists(p) and os.path.samefile(p, r.percorso):
+                raise ValueError(T("la destinazione è il file firmato originale: scegli un altro nome"))
+            dati = leggi_contenuto_p7m(r.percorso)      # prima si legge, poi si scrive: un errore non tocca la destinazione
+            tmp = p + ".part"
+            try:
+                with open(tmp, 'wb') as f:
+                    f.write(dati)
+                os.replace(tmp, p)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
             self.messaggio.emit(T("Documento estratto"))
         except PermissionError:
             avviso(self, "Errore permessi", T("Non hai i permessi per scrivere in questa posizione."), "error")

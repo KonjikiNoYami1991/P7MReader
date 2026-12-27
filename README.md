@@ -377,7 +377,7 @@ Per ogni firma (e controfirma) vengono eseguiti e mostrati questi controlli:
 |---|---|
 | **Integrità del documento** | Impronta del contenuto e firma crittografica (RSA, RSA-PSS, ECDSA, EdDSA). Per i PDF anche le **modifiche dopo la firma**; per XAdES riferimenti, trasformazioni e `SignedInfo` |
 | **Legame firma-certificato** | Attributo `signing-certificate` (CAdES/PAdES) o `SigningCertificate` (XAdES) |
-| **Marca temporale** | Token RFC 3161 verificato davvero: impronta, firma del token, certificato della TSA. Se è valida, la firma si valuta **a quella data**; viene indicato se la marca è **qualificata eIDAS** |
+| **Marca temporale** | Token RFC 3161 verificato davvero: impronta, firma del token, certificato della TSA fino a una radice attendibile. Se è valida, la firma si valuta **a quella data**; viene indicato se la marca è **qualificata eIDAS** |
 | **Validità del certificato** | Alla data della marca, oppure (opzione) alla data di firma dichiarata per i certificati scaduti |
 | **Catena di fiducia** | Fino a una radice della Trusted List AgID, dell'archivio di sistema (Windows, portachiavi di macOS, raccolta CA della distribuzione Linux) o delle CA aggiunte; i certificati intermedi mancanti si scaricano dall'AIA |
 | **Trusted List AgID** | Stato del certificatore **alla data della firma**, usando lo storico della lista (servizi poi ritirati o sospesi vengono segnalati) |
@@ -562,7 +562,7 @@ macOS e Linux (`.app` + `.dmg`, oppure AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.2`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`), quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`) e quella di radici di sistema e HTTPS (`packaging/prova_fiducia.py`).
+Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.3`) per Windows, macOS e Linux. Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`), quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`), quella di radici di sistema e HTTPS (`packaging/prova_fiducia.py`) e quella del motore su marche non attendibili, esiti conservati, PDF certificati ed estrazione (`packaging/prova_motore.py`).
 Le librerie sono a versione fissa: `requirements.txt` per il programma, `requirements-build.txt` per compilare; build e prove usano solo quei file.
 A ogni compilazione la copia inclusa della Trusted List AgID viene sostituita con quella ufficiale, se più recente (`packaging/aggiorna_tsl.py`); senza rete resta quella presente.
 Il testo della release è la sezione della versione nel changelog in testa a `P7MReader.py` (`packaging/note_release.py`); per riscrivere le note di una release già pubblicata c'è il workflow *Note delle release*. Rilanciare *Build* con il tag di una release esistente ricompila il commit di quel tag e ne sostituisce pacchetti, impronte e note. Il workflow *Pulizia release* elimina tutte le release tranne una (con i loro tag); senza la parola `ELIMINA` nel campo di conferma fa solo una prova a vuoto.

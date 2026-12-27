@@ -682,4 +682,8 @@ EN = {
     "Requisiti dell'art. 40 bis soddisfatti: sigillo avanzato con certificato qualificato convalidato": 'Article 40a requirements met: advanced seal with a qualified certificate validated',
     'Pseudonimo': 'Pseudonym',
     'impronta': 'digest',
+    'Il documento contiene modifiche che il firmatario non ha ammesso': 'The document contains changes the signer did not allow',
+    'Contenuto potenzialmente pericoloso': 'Potentially dangerous content',
+    '«{nome}» può eseguire codice sul tuo computer. Lo apro comunque?': '“{nome}” can run code on your computer. Open it anyway?',
+    'la destinazione è il file firmato originale: scegli un altro nome': 'the destination is the original signed file: choose another name',
 }
