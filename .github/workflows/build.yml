@@ -175,6 +175,13 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python packaging/prova_motore.py
 
+      - name: Prova dei formati JAdES e ASiC
+        timeout-minutes: 10
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python packaging/prova_formati.py
+
       - uses: actions/upload-artifact@v7
         with:
           name: P7MReader-${{ matrix.nome }}

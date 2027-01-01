@@ -1,12 +1,26 @@
 """
-P7MReader 3.3.3 - Verifica firme digitali ed estrazione documenti
-Supporto: CAdES (.p7m, .p7s, anche annidati / base64), PAdES (.pdf), XAdES (.xml, fatture elettroniche)
+P7MReader 3.4.0 - Verifica firme digitali ed estrazione documenti
+Supporto: CAdES (.p7m, .p7s, anche annidati / base64), PAdES (.pdf), XAdES (.xml, fatture elettroniche), JAdES (.json, .jws),
+contenitori ASiC-S e ASiC-E (.asics, .asice)
 
 Uso:    python P7MReader.py [file o cartelle...]      python P7MReader.py --selftest
 Build:  build_p7mreader.bat  (PyInstaller, P7MReader.spec)
 Dipendenze: python -m pip install -r requirements.txt
 
 Changelog
+3.4.0 (2027-01-01)
+- Nuovo: contenitori ASiC-S e ASiC-E (.asics, .scs, .asice, .sce) con firme CAdES o XAdES e marche temporali. Si verifica ogni
+  firma sui documenti del contenitore; un documento aggiunto senza firma da' "Attenzione", uno cambiato o tolto "Non valido"
+- Nuovo: firme JAdES (.json, .jws, .jades), con il documento dentro la firma o in un file accanto, piu' firme, controfirme e
+  marche temporali
+- Nuovo: "Estrai..." ricava i documenti anche da ASiC e JAdES. Nelle cartelle i .json si guardano solo se contengono una firma
+- Norme: sono i formati che gli enti pubblici devono riconoscere dal 23/02/2027 (Regolamento di esecuzione (UE) 2026/248)
+- Limiti dichiarati: evidence record, intestazioni HTTP firmate e documenti su Internet non si verificano: l'esito e'
+  "Attenzione" con il motivo, mai "Verificato". Le marche d'archivio JAdES non si verificano e una nota lo dice. Nessun
+  indirizzo scritto in una firma JAdES viene aperto
+- Sicurezza: limiti su dimensioni e numero di file dei contenitori, nomi doppi o con percorsi rifiutati
+- packaging/prova_formati.py: prova dei nuovi formati nella build
+
 3.3.3 (2027-01-01)
 - Sicurezza: una marca temporale vale come data certa solo se il certificato di chi l'ha emessa arriva a una radice
   attendibile. Prima bastava una marca creata da un'autorita' inventata per far risultare "Verificato" un documento
@@ -187,7 +201,7 @@ except ImportError:
 
 try:
     from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import padding, ec
+    from cryptography.hazmat.primitives.asymmetric import padding, ec, rsa, ed25519, ed448
     from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
     from cryptography.exceptions import InvalidSignature
     HAS_CRYPTO = True
@@ -203,9 +217,11 @@ for _nome_log in ("pyhanko", "pyhanko_certvalidator"):      # gli esiti li gesti
     logging.getLogger(_nome_log).setLevel(logging.CRITICAL)
 
 APP_NAME = "P7MReader"
-APP_VERSION = "3.3.3"
-ESTENSIONI_VERIFICA = ('.p7m', '.p7s', '.pdf', '.xml')
-ESTENSIONI_ESTRAI = ('.p7m',)
+APP_VERSION = "3.4.0"
+ESTENSIONI_ASIC = ('.asics', '.scs', '.asice', '.sce')
+ESTENSIONI_JADES = ('.json', '.jws', '.jades')
+ESTENSIONI_VERIFICA = ('.p7m', '.p7s', '.pdf', '.xml') + ESTENSIONI_ASIC + ESTENSIONI_JADES
+ESTENSIONI_ESTRAI = ('.p7m',) + ESTENSIONI_ASIC + ESTENSIONI_JADES
 MAX_ANNIDAMENTO = 6
 OID_TIMESTAMP_TOKEN = '1.2.840.113549.1.9.16.2.14'
 OID_COUNTER_SIGNATURE = '1.2.840.113549.1.9.6'
@@ -428,6 +444,9 @@ def sniff_contenuto(dati: bytes) -> Tuple[str, str]:
     if dati[:4] == b'Rar!':
         return "RAR", ".rar"
     if dati[:2] == b'PK':
+        asic = tipo_asic(io.BytesIO(dati))
+        if asic:
+            return "ASiC", asic
         try:
             with zipfile.ZipFile(io.BytesIO(dati)) as z:
                 nomi = set(z.namelist())
@@ -656,6 +675,8 @@ class RisultatoDoc:
     nome_contenuto: str = ""
     tipo_contenuto: str = ""
     livelli: int = 0
+    estraibile: bool = False          # contiene documenti che si possono estrarre
+    avviso: str = ""                  # parte del file non verificabile o non firmata: l'esito non e' mai "Verificato"
     fattura: Optional[dict] = None
     durata: float = 0.0
     verificato: bool = True
@@ -674,6 +695,8 @@ class RisultatoDoc:
         else:
             peggiore = max(self.firme, key=lambda f: ORDINE_STATO.get(f.stato, 0))
             self.stato, self.esito = peggiore.stato, peggiore.esito
+        if self.avviso and self.verificato and self.stato in ("ok", "none"):
+            self.stato, self.esito = "warn", self.avviso
 
 
 ETICHETTA = {"ok": T("Verificato"), "warn": T("Attenzione"), "error": T("Non valido"), "none": T("Senza firma")}
@@ -1509,9 +1532,12 @@ def verifica_integrita(signer_info, cert, payload: Optional[bytes]) -> Tuple[Opt
                 return False, T("l'impronta del contenuto non corrisponde: documento alterato dopo la firma")
             # prima la codifica originale (alcuni software non ordinano il SET), poi quella DER canonica
             candidati = [b'\x31' + sa.dump()[1:]]
-            canonica = b'\x31' + sa.dump(force=True)[1:]
-            if canonica != candidati[0]:
-                candidati.append(canonica)
+            try:
+                canonica = b'\x31' + sa.dump(force=True)[1:]
+                if canonica != candidati[0]:
+                    candidati.append(canonica)
+            except Exception:
+                pass                                   # attributo che la libreria non sa riscrivere: vale la codifica originale
         firma = signer_info['signature'].native
         chiave = serialization.load_der_public_key(cert['tbs_certificate']['subject_public_key_info'].dump())
         for dati in candidati:
@@ -2102,6 +2128,8 @@ def _indicazione_etsi(fi: FirmaInfo, c: dict) -> Tuple[str, str]:
     integ = c.get("integrita")
     if integ is not None and integ.stato == "error":
         msg = integ.dettaglio.lower()
+        if T("«{nome}» non trovato nel contenitore", nome="").split("»")[-1].lower() in msg:
+            return "INDETERMINATE", "SIGNED_DATA_NOT_FOUND"
         impronta = any(x in msg for x in (T("impronta").lower(), "digest", "message-digest"))
         crypto = T("firma crittografica").lower() in msg
         return "TOTAL-FAILED", ("HASH_FAILURE" if impronta and not crypto else "SIG_CRYPTO_FAILURE")
@@ -2110,6 +2138,8 @@ def _indicazione_etsi(fi: FirmaInfo, c: dict) -> Tuple[str, str]:
     if c.get("legame") is not None and c["legame"].stato == "error":
         return "INDETERMINATE", "NO_SIGNING_CERTIFICATE_FOUND"
     if c.get("modifiche") is not None and c["modifiche"].stato == "error":
+        return "INDETERMINATE", "SIG_CONSTRAINTS_FAILURE"
+    if c.get("copertura") is not None and c["copertura"].stato == "error":
         return "INDETERMINATE", "SIG_CONSTRAINTS_FAILURE"
     rev = c.get("revoca")
     if rev is not None and rev.stato == "error":
@@ -2292,7 +2322,20 @@ def applica_convalida(fi: FirmaInfo):
 
 
 # ============================================================ MOTORE: CAdES
-async def _analizza_signer(si, certs, payload, livello, tipo="Firma", formato="CAdES", valida=True) -> FirmaInfo:
+async def _controlli_certificato(fi: FirmaInfo, cert, certs, msg_marca: str):
+    """Ultima parte della verifica, uguale per CAdES, XAdES e JAdES: marca, certificato, algoritmi, date ed esito."""
+    fi.controlli.append(controllo_marca(fi, msg_marca))
+    fi.controlli += await valida_certificato(cert, certs, fi.data_firma, fi.marca_temporale if fi.marca_valida else None)
+    fi.controlli.append(controllo_algoritmi(fi, cert))
+    fi.controlli.append(controllo_uso_chiave(cert))
+    t = controllo_tempi(fi)
+    if t is not None:
+        fi.controlli.append(t)
+    combina_esito(fi)
+
+
+async def _analizza_signer(si, certs, payload, livello, tipo="Firma", formato="CAdES", valida=True,
+                           manifesto=None, copertura=None) -> FirmaInfo:
     fi = FirmaInfo(tipo=tipo, formato=formato, livello=livello)
     fi.algo_hash, fi.algo_firma = algoritmi(si)
     st, marca = estrai_tempi(si)
@@ -2312,37 +2355,34 @@ async def _analizza_signer(si, certs, payload, livello, tipo="Firma", formato="C
         return fi
     fi.valore_firma = si['signature'].native
     fi.integrita, fi.integrita_msg = verifica_integrita(si, cert, payload)
+    if fi.integrita and manifesto is not None and manifesto[0] is not True:
+        fi.integrita, fi.integrita_msg = manifesto     # ASiC-E: il manifesto e' firmato, ma un documento non gli corrisponde
     fi.controlli.append(controllo_integrita(fi))
+    if fi.integrita and copertura is not None:
+        fi.controlli.append(copertura)
     fi.controlli.append(verifica_legame_certificato(si, cert))
     msg_marca = ""
     token = token_marca(si)
     if token is not None:
         fi.marca_valida, istante, fi.marca_tsa, msg_marca = await verifica_marca(token, si['signature'].native)
         fi.marca_temporale = istante or fi.marca_temporale
-    fi.controlli.append(controllo_marca(fi, msg_marca))
-    fi.controlli += await valida_certificato(cert, certs, fi.data_firma, fi.marca_temporale if fi.marca_valida else None)
-    fi.controlli.append(controllo_algoritmi(fi, cert))
-    fi.controlli.append(controllo_uso_chiave(cert))
-    t = controllo_tempi(fi)
-    if t is not None:
-        fi.controlli.append(t)
-    combina_esito(fi)
+    await _controlli_certificato(fi, cert, certs, msg_marca)
     return fi
 
 
-async def _firma_con_controfirme(si, certs, payload, livello, tipo, valida, prof=0) -> List[FirmaInfo]:
-    out = [await _analizza_signer(si, certs, payload, livello, tipo=tipo, valida=valida)]
+async def _firma_con_controfirme(si, certs, payload, livello, tipo, valida, prof=0, manifesto=None, copertura=None) -> List[FirmaInfo]:
+    out = [await _analizza_signer(si, certs, payload, livello, tipo=tipo, valida=valida, manifesto=manifesto, copertura=copertura)]
     if prof < 4:
         for ctr in controfirme(si):              # la controfirma firma il valore della firma madre
             out += await _firma_con_controfirme(ctr, certs, si['signature'].native, livello, "Controfirma", valida, prof + 1)
     return out
 
 
-async def analizza_signed_data(sd, payload, livello, valida=True) -> List[FirmaInfo]:
+async def analizza_signed_data(sd, payload, livello, valida=True, manifesto=None, copertura=None) -> List[FirmaInfo]:
     certs = certificati_da_sd(sd)
     out = []
     for si in sd['signer_infos']:
-        out += await _firma_con_controfirme(si, certs, payload, livello, "Firma", valida)
+        out += await _firma_con_controfirme(si, certs, payload, livello, "Firma", valida, 0, manifesto, copertura)
     return out
 
 
@@ -2389,7 +2429,7 @@ async def analizza_p7m(ris: RisultatoDoc, valida: bool = True):
             ris.livelli = livello
             continue
         break
-    ris.nome_contenuto = pulisci_nome_file_globale(ris.nome)
+    ris.nome_contenuto, ris.estraibile = pulisci_nome_file_globale(ris.nome), True
     if payload_bytes:
         ris.tipo_contenuto = sniff_contenuto(payload_bytes)[0]
         ris.nome_contenuto = nome_per_contenuto(ris.nome, payload_bytes)
@@ -2417,30 +2457,58 @@ def leggi_contenuto_p7m(path: str) -> bytes:
         return dati
 
 
+def documenti_contenuti(path: str) -> List[Tuple[str, bytes]]:
+    """Documenti dentro un file firmato: [(nome pulito, contenuto)]. Uno solo per .p7m e JAdES, anche piu' d'uno per ASiC."""
+    nome, tipo = os.path.basename(path), _tipo_reale(path)
+    if tipo in ESTENSIONI_ASIC + ESTENSIONI_JADES:
+        if os.path.getsize(path) > MAX_ASIC:
+            raise ValueError(T("file troppo grande"))
+        with open(path, 'rb') as f:
+            dati = f.read()
+        if tipo in ESTENSIONI_ASIC:
+            return documenti_asic(dati)
+        contenuto = contenuto_jws(dati)
+        return [(_nome_da_jades(pulisci_nome_file_globale(nome), contenuto), contenuto)]
+    dati = leggi_contenuto_p7m(path)
+    return [(nome_per_contenuto(nome, dati), dati)]
+
+
 _LOCK_ESTRAZIONE = threading.Lock()
 
 
+def _salva_estratto(dest_dir: str, nome: str, dati: bytes) -> Tuple[str, str]:
+    """A parita' di nome pulito: stesso contenuto = gia' presente, contenuto diverso = "doc (2).pdf"."""
+    os.makedirs(dest_dir, exist_ok=True)
+    impronta = hashlib.sha256(dati).hexdigest()
+    base, ext = os.path.splitext(nome)
+    with _LOCK_ESTRAZIONE:
+        dest, n = os.path.join(dest_dir, nome), 2
+        while os.path.exists(dest):
+            if os.path.isfile(dest) and os.path.getsize(dest) == len(dati) and sha256_file(dest) == impronta:
+                return "duplicato", dest
+            dest, n = os.path.join(dest_dir, f"{base} ({n}){ext}"), n + 1
+        tmp = dest + ".part"
+        with open(tmp, 'wb') as f:
+            f.write(dati)
+        os.replace(tmp, dest)
+    return "ok", dest
+
+
+def salva_documenti(documenti: List[Tuple[str, bytes]], dest_dir: str, origine: str) -> Tuple[str, str]:
+    """Un documento si salva in dest_dir; piu' documenti in una cartella col nome del contenitore, con le loro sottocartelle."""
+    if len(documenti) == 1:
+        return _salva_estratto(dest_dir, os.path.basename(documenti[0][0]), documenti[0][1])
+    cartella = os.path.join(dest_dir, os.path.splitext(pulisci_nome_file_globale(os.path.basename(origine)))[0] or T("documento"))
+    if os.path.exists(cartella) and not os.path.isdir(cartella):
+        cartella += " - " + T("documenti")
+    esiti = [_salva_estratto(os.path.join(cartella, os.path.dirname(n)), os.path.basename(n), d)[0] for n, d in documenti]
+    return ("duplicato" if all(e == "duplicato" for e in esiti) else "ok"), cartella
+
+
 def estrai_p7m_su_disco(path: str, cartella_out: Optional[str] = None) -> Tuple[str, str]:
-    """-> ('ok'|'duplicato'|'permessi'|'errore', percorso o messaggio).
-    A parita' di nome pulito: stesso contenuto = gia' presente, contenuto diverso = "doc (2).pdf"."""
+    """-> ('ok'|'duplicato'|'permessi'|'errore', percorso o messaggio). Vale per tutti i formati da cui si estrae."""
     try:
-        dati = leggi_contenuto_p7m(path)
-        nome = nome_per_contenuto(os.path.basename(path), dati)
-        dest_dir = cartella_out or os.path.dirname(path)
-        os.makedirs(dest_dir, exist_ok=True)
-        impronta = hashlib.sha256(dati).hexdigest()
-        base, ext = os.path.splitext(nome)
-        with _LOCK_ESTRAZIONE:
-            dest, n = os.path.join(dest_dir, nome), 2
-            while os.path.exists(dest):
-                if os.path.getsize(dest) == len(dati) and sha256_file(dest) == impronta:
-                    return "duplicato", dest
-                dest, n = os.path.join(dest_dir, f"{base} ({n}){ext}"), n + 1
-            tmp = dest + ".part"
-            with open(tmp, 'wb') as f:
-                f.write(dati)
-            os.replace(tmp, dest)
-        return "ok", dest
+        return salva_documenti(documenti_contenuti(path), cartella_out or os.path.dirname(path), path)
     except PermissionError as e:
         return "permessi", str(e)
     except Exception as e:
@@ -2711,12 +2779,14 @@ def _mappa_id(radice) -> Tuple[dict, set]:
     return ids, doppi
 
 
-def _verifica_riferimento(rif, sig_indice: int, dati: bytes) -> Tuple[Optional[bool], str, bool]:
+def _verifica_riferimento(rif, sig_indice: int, dati: bytes, contenitore=None) -> Tuple[Optional[bool], str, bool]:
     """Ricalcola l'impronta di un ds:Reference su una copia fresca del documento. -> (esito, messaggio, copre l'intero documento)"""
     albero = etree.parse(io.BytesIO(dati), _parser_xml())
     radice = albero.getroot()
     firma = list(radice.iter())[sig_indice]
     uri = rif.get("URI")
+    if contenitore is not None and (uri is None or (uri and not uri.startswith("#"))):
+        return *contenitore.verifica_riferimento(rif), False
     if uri is None or (uri and not uri.startswith("#")):
         return None, T("riferimento esterno non verificabile ({uri})", uri=uri), False
     if uri in ("", "#xpointer(/)"):
@@ -2757,10 +2827,15 @@ def _verifica_riferimento(rif, sig_indice: int, dati: bytes) -> Tuple[Optional[b
         if "#default" in (prefissi or ()):         # lxml non applica questo prefisso: differenza forse solo di forma
             return None, T("trasformazione non supportata ({alg})", alg="PrefixList #default"), copre
         return False, T("l'impronta del riferimento «{uri}» non corrisponde: documento alterato", uri=uri or T("documento")), copre
+    if contenitore is not None and rif.get("Type", "").endswith("xmldsig#Manifest") and nodo is not albero and _loc(nodo.tag) == "Manifest":
+        for r in nodo.findall(_DS + "Reference"):      # documenti elencati in un ds:Manifest firmato (EN 319 162-1, 4.4.3.2)
+            esito, msg = contenitore.verifica_riferimento(r)
+            if esito is not True:
+                return esito, msg, False
     return True, "", copre
 
 
-def verifica_xmldsig(firma, radice, dati: bytes, cert) -> Tuple[Optional[bool], str, Optional[bool]]:
+def verifica_xmldsig(firma, radice, dati: bytes, cert, contenitore=None) -> Tuple[Optional[bool], str, Optional[bool]]:
     """Verifica un ds:Signature: riferimenti + SignedInfo. -> (esito, messaggio, firma copre l'intero documento)"""
     if etree is None or not HAS_CRYPTO:
         return None, T("librerie lxml/cryptography non disponibili"), None
@@ -2775,7 +2850,7 @@ def verifica_xmldsig(firma, radice, dati: bytes, cert) -> Tuple[Optional[bool], 
             return False, T("nessun riferimento firmato"), None
         copre = False
         for r in rifs:
-            esito, msg, c = _verifica_riferimento(r, indice, dati)
+            esito, msg, c = _verifica_riferimento(r, indice, dati, contenitore)
             if esito is not True:
                 return esito, msg, None
             copre = copre or c
@@ -2829,6 +2904,73 @@ def _certificato_xades(firma, certs) -> Tuple[Optional[x509.Certificate], Option
     return scelto, Controllo(nome, "error", T("SigningCertificate indica un certificato diverso da quello incluso"))
 
 
+async def _firma_xml(firma, radice, dati: bytes, valida: bool, contenitore=None) -> FirmaInfo:
+    """Una firma ds:Signature. contenitore: il ContenitoreASiC dei documenti firmati, se la firma e' staccata."""
+    fi = FirmaInfo(formato="XAdES")
+    certs = []
+    for e in firma.iter(_DS + "X509Certificate"):
+        if e.text:
+            try:
+                certs.append(x509.Certificate.load(base64.b64decode("".join(e.text.split()))))
+            except Exception:
+                pass
+    for e in firma.iter():
+        if isinstance(e.tag, str) and _loc(e.tag) == 'SigningTime' and e.text:
+            fi.data_firma = parse_iso(e.text)
+            fi.fonte_data = T("Elemento SigningTime (XAdES)")
+            break
+    if not certs:
+        fi.stato, fi.esito = "error", T("Firma XML senza certificato del firmatario")
+        fi.controlli.append(Controllo(T("Certificato"), "error", T("non presente nella firma")))
+        return fi
+    cert, legame = _certificato_xades(firma, certs)
+    popola_da_cert(fi, cert)
+    sv = firma.find(_DS + "SignatureValue")
+    if sv is not None and sv.text:
+        try:
+            fi.valore_firma = base64.b64decode("".join(sv.text.split()))
+        except Exception:
+            pass
+    sm = firma.find(_DS + "SignedInfo/" + _DS + "SignatureMethod")
+    rm = firma.find(_DS + "SignedInfo/" + _DS + "Reference/" + _DS + "DigestMethod")
+    fi.algo_firma = (sm.get("Algorithm", "").rsplit("#", 1)[-1] if sm is not None else "")
+    fi.algo_hash = (_alg_hash_xml(rm.get("Algorithm", "")) or "") if rm is not None else ""
+    if not valida:
+        fi.esito = T("Verifica non eseguita (solo estrazione)")
+        return fi
+    fi.integrita, fi.integrita_msg, copre = verifica_xmldsig(firma, radice, dati, cert, contenitore)
+    fi.controlli.append(controllo_integrita(fi))
+    madre = next((e for e in firma.iterancestors(_DS + "Signature")), None) if contenitore is not None else None
+    if madre is not None:                              # controfirma: deve riguardare il valore della firma che la contiene
+        fi.tipo = "Controfirma"
+        valore = madre.find(_DS + "SignatureValue")
+        ident = valore.get("Id") if valore is not None else None
+        if not ident or not any(x.get("URI") == "#" + ident for x in firma.iterfind(_DS + "SignedInfo/" + _DS + "Reference")):
+            fi.controlli.append(Controllo(T("Copertura"), "warn", T("la controfirma non riguarda questa firma")))
+    elif contenitore is not None:
+        if fi.integrita:
+            fi.controlli.append(contenitore.controllo_copertura())
+    elif fi.integrita and copre is False:
+        fi.controlli.append(Controllo(T("Copertura"), "warn", T("la firma copre solo una parte del documento")))
+    fi.controlli.append(legame)
+    msg_marca = ""
+    for e in firma.iter():
+        if isinstance(e.tag, str) and _loc(e.tag) == "EncapsulatedTimeStamp" and e.text and \
+                any(_loc(x.tag) == "SignatureTimeStamp" for x in e.iterancestors()):   # non le marche di contenuto o d'archivio
+            try:
+                token = cms.ContentInfo.load(base64.b64decode("".join(e.text.split())))
+                cm = next((x for x in e.getparent() if isinstance(x.tag, str) and _loc(x.tag) == "CanonicalizationMethod"), None)
+                alg = cm.get("Algorithm", "") if cm is not None else ""
+                sv = firma.find(_DS + "SignatureValue")
+                fi.marca_valida, istante, fi.marca_tsa, msg_marca = await verifica_marca(token, _c14n(sv, alg, _prefissi_c14n(cm)))
+                fi.marca_temporale = istante
+            except Exception as ex:
+                fi.marca_valida, msg_marca = None, T("marca non leggibile ({errore})", errore=type(ex).__name__)
+            break
+    await _controlli_certificato(fi, cert, certs, msg_marca)
+    return fi
+
+
 async def analizza_xml(ris: RisultatoDoc, valida: bool = True):
     try:
         with open(ris.percorso, 'rb') as f:
@@ -2843,68 +2985,800 @@ async def analizza_xml(ris: RisultatoDoc, valida: bool = True):
     if ris.dimensione < 30_000_000:
         ris.fattura = riepilogo_fattura(dati)
     for firma in list(radice.iter(_DS + "Signature")):
-        fi = FirmaInfo(formato="XAdES")
-        certs = []
-        for e in firma.iter(_DS + "X509Certificate"):
-            if e.text:
-                try:
-                    certs.append(x509.Certificate.load(base64.b64decode("".join(e.text.split()))))
-                except Exception:
-                    pass
-        for e in firma.iter():
-            if isinstance(e.tag, str) and _loc(e.tag) == 'SigningTime' and e.text:
-                fi.data_firma = parse_iso(e.text)
-                fi.fonte_data = T("Elemento SigningTime (XAdES)")
-                break
-        if not certs:
-            fi.stato, fi.esito = "error", T("Firma XML senza certificato del firmatario")
-            fi.controlli.append(Controllo(T("Certificato"), "error", T("non presente nella firma")))
-            ris.firme.append(fi)
-            continue
-        cert, legame = _certificato_xades(firma, certs)
-        popola_da_cert(fi, cert)
-        sv = firma.find(_DS + "SignatureValue")
-        if sv is not None and sv.text:
+        ris.firme.append(await _firma_xml(firma, radice, dati, valida))
+
+
+def _cartella_accanto(ris: RisultatoDoc) -> Optional[str]:
+    return os.path.dirname(os.path.abspath(ris.percorso))
+
+
+# ============================================================ MOTORE: JAdES (ETSI TS 119 182-1)
+# Firma JSON (JWS, RFC 7515): compatta "intestazione.contenuto.firma" o JSON, con una o piu' firme. Il file e' dato non fidato:
+# - la chiave e' solo quella del certificato incluso: "jwk", "jku" e "x5u" si ignorano e nessun indirizzo viene mai aperto;
+# - l'algoritmo si legge solo dall'intestazione firmata e deve essere a chiave pubblica ("none" e HMAC non sono firme);
+# - un parametro "crit" sconosciuto rende la firma non verificabile (RFC 7515, 4.1.11).
+MAX_JSON = 100_000_000
+_JWS_ALG = {"RS256": ("rsa", "sha256"), "RS384": ("rsa", "sha384"), "RS512": ("rsa", "sha512"),
+            "PS256": ("pss", "sha256"), "PS384": ("pss", "sha384"), "PS512": ("pss", "sha512"),
+            "ES256": ("secp256r1", "sha256"), "ES384": ("secp384r1", "sha384"), "ES512": ("secp521r1", "sha512"),
+            "EdDSA": ("eddsa", ""), "Ed25519": ("eddsa", ""), "Ed448": ("eddsa", "")}
+_JWS_CRIT = {"b64", "sigT", "iat", "sigD", "sigPId", "sigPl", "srCms", "srAts", "adoTst", "x5t#o", "x5t#S256", "sigX5ts", "x5c",
+             "alg", "cty", "typ", "kid", "x5u"}
+_JWS_IMPRONTE = {"s256": "sha256", "s384": "sha384", "s512": "sha512", "sha-256": "sha256", "sha-384": "sha384", "sha-512": "sha512",
+                 "sha256": "sha256", "sha384": "sha384", "sha512": "sha512", "sha3-256": "sha3_256", "sha3-384": "sha3_384",
+                 "sha3-512": "sha3_512"}
+_SIGD = "http://uri.etsi.org/19182/"
+_RE_B64URL = re.compile(r"[A-Za-z0-9_-]*\Z")
+
+
+def _da_b64url(s) -> bytes:
+    """base64url senza riempimento, come vuole RFC 7515: qualunque altro carattere e' un errore."""
+    if not isinstance(s, str) or not _RE_B64URL.match(s):
+        raise ValueError("base64url")
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _in_b64url(dati: bytes) -> bytes:
+    return base64.urlsafe_b64encode(dati).rstrip(b"=")
+
+
+def _leggi_json(dati):
+    """JSON senza nomi ripetuti: due programmi potrebbero leggerne valori diversi."""
+    def oggetto(coppie):
+        d = dict(coppie)
+        if len(d) != len(coppie):
+            raise ValueError(T("nomi ripetuti nel JSON"))
+        return d
+    try:
+        return json.loads(dati, object_pairs_hook=oggetto)
+    except RecursionError:
+        raise ValueError(T("JSON troppo annidato"))
+
+
+def leggi_jws(dati) -> Optional[dict]:
+    """-> {"payload": testo o None, "firme": [{"protected", "header", "signature"}]}; None se non e' un JWS.
+    ValueError se e' un JWS malformato."""
+    if isinstance(dati, dict):
+        d = dati
+    else:
+        if len(dati) > MAX_JSON:
+            return None
+        dati = dati.removeprefix(b"\xef\xbb\xbf").strip()
+        if not dati.startswith(b"{"):
+            pezzi = dati.split(b".", 3)
             try:
-                fi.valore_firma = base64.b64decode("".join(sv.text.split()))
+                testa = _da_b64url(pezzi[0].decode("ascii")) if len(pezzi) == 3 else b""
+                prot, contenuto, firma = (p.decode("utf-8") for p in pezzi)
+            except ValueError:
+                return None
+            if not testa.startswith(b"{") or b'"alg"' not in testa:
+                return None
+            _leggi_json(testa)                         # da qui e' un JWS: se e' malformato lo si dice
+            return {"payload": contenuto or None, "firme": [{"protected": prot, "header": {}, "signature": firma}]}
+        if not re.search(rb'"signatures?"\s*:', dati):
+            return None
+        try:
+            d = _leggi_json(dati)
+        except ValueError:
+            if re.search(rb'"protected"\s*:', dati):
+                raise
+            return None
+    if "signatures" in d:
+        firme = d["signatures"]
+        if not isinstance(firme, list) or not any(isinstance(f, dict) and "signature" in f for f in firme):
+            return None
+        if "signature" in d:
+            raise ValueError(T("struttura JWS ambigua"))
+    elif "signature" in d and ("protected" in d or "header" in d):
+        firme = [d]
+    else:
+        return None
+    out = []
+    for f in firme:
+        if not isinstance(f, dict) or not isinstance(f.get("signature"), str) or not isinstance(f.get("protected", ""), str) \
+                or not isinstance(f.get("header", {}), dict):
+            raise ValueError(T("struttura JWS non valida"))
+        out.append({"protected": f.get("protected", ""), "header": f.get("header", {}), "signature": f["signature"]})
+    if not isinstance(d.get("payload", ""), str):
+        raise ValueError(T("struttura JWS non valida"))
+    return {"payload": d.get("payload"), "firme": out}
+
+
+def e_jades(dati: bytes) -> bool:
+    try:
+        return leggi_jws(dati) is not None
+    except ValueError:
+        return True                                    # e' un JWS malformato: l'analisi dice perche'
+
+
+def _certificati_jws(valori) -> List[x509.Certificate]:
+    out = []
+    for v in valori if isinstance(valori, list) else []:
+        try:
+            c = x509.Certificate.load(base64.b64decode("".join(v.split())))
+            c.subject                                  # lettura effettiva: un DER qualunque non e' un certificato
+            out.append(c)
+        except Exception:
+            pass
+    return out
+
+
+def _elementi_etsiu(header: dict) -> List[dict]:
+    """Elementi non firmati di etsiU, in chiaro oppure in base64url."""
+    out = []
+    for e in header.get("etsiU", []) if isinstance(header.get("etsiU"), list) else []:
+        try:
+            e = _leggi_json(_da_b64url(e)) if isinstance(e, str) else e
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
+def _certificato_jws(prot: dict, header: dict, etsiu: List[dict]) -> Tuple[Optional[x509.Certificate], List[x509.Certificate], Controllo]:
+    """Certificato del firmatario e legame con la firma: x5t#S256, x5t#o, sigX5ts o x5c nell'intestazione firmata.
+    x5c puo' stare anche in quella non firmata (Reg. di esecuzione (UE) 2026/248, allegato I)."""
+    nome = T("Legame firma-certificato")
+    firmati = _certificati_jws(prot.get("x5c"))
+    certs = firmati + _certificati_jws(header.get("x5c"))
+    for e in etsiu:
+        certs += _certificati_jws([v["x509Cert"].get("val") for v in e.get("xVals", []) if isinstance(v, dict)
+                                   and isinstance(v.get("x509Cert"), dict)] if isinstance(e.get("xVals"), list) else [])
+    attesi = [("sha256", prot["x5t#S256"])] if "x5t#S256" in prot else []
+    rif = [prot["x5t#o"]] if "x5t#o" in prot else []
+    if isinstance(prot.get("sigX5ts"), list) and prot["sigX5ts"]:
+        rif.append(prot["sigX5ts"][0])                 # il primo riferimento e' il certificato del firmatario
+    for r in rif:
+        r = r if isinstance(r, dict) else {}
+        attesi.append((_JWS_IMPRONTE.get(str(r.get("digAlg")).lower()), r.get("digVal")))
+    primo = certs[0] if certs else None
+    if not attesi:
+        if firmati:
+            return firmati[0], certs, Controllo(nome, "ok", T("il certificato (x5c) è nell'intestazione firmata"))
+        return primo, certs, Controllo(nome, "none", T("nessun riferimento firmato al certificato"))
+    candidati = [firmati[0]] if firmati else certs
+    for c in candidati:
+        if all(algo and isinstance(v, str) and _in_b64url(hashlib.new(algo, c.dump()).digest()) == v.rstrip("=").encode()
+               for algo, v in attesi):
+            return c, certs, Controllo(nome, "ok", T("l'impronta firmata corrisponde al certificato usato"))
+    return primo, certs, Controllo(nome, "error", T("l'impronta firmata indica un certificato diverso da quello incluso"))
+
+
+def _leggi_accanto(ris: RisultatoDoc, riferimento: str) -> Optional[Tuple[str, bytes]]:
+    """File firmato accanto alla firma. Solo nomi semplici: un percorso o un indirizzo di rete scritto nel file non si apre mai."""
+    nome = urllib.parse.unquote(riferimento).removeprefix("./")
+    cartella = _cartella_accanto(ris)
+    if cartella is None or not nome or nome in (".", "..") or re.search(r'[\\/:*?"<>|\x00-\x1f]', nome):
+        return None
+    percorso = os.path.join(cartella, nome)
+    if not os.path.isfile(percorso) or os.path.getsize(percorso) > MAX_ASIC:
+        return None
+    with open(percorso, 'rb') as f:
+        return nome, f.read()
+
+
+def _dati_firmati_jws(ris: RisultatoDoc, prot: dict, payload: Optional[str]):
+    """Ricostruisce il contenuto che entra nella firma (JWS Payload). -> (byte oppure None, esito, messaggio)
+    esito: None = non ricostruibile, False = un documento firmato e' cambiato, True = a posto."""
+    codifica = prot.get("b64", True)
+    sigd = prot.get("sigD")
+    if sigd is None:
+        if payload is not None:
+            try:
+                _da_b64url(payload if codifica else "")
+            except ValueError:                         # firmato, ma ognuno potrebbe decodificarlo a modo suo
+                return None, None, T("contenuto non leggibile (base64url)")
+            return payload.encode("utf-8"), True, ""
+        trovato = _leggi_accanto(ris, urllib.parse.quote(os.path.splitext(ris.nome)[0]))
+        if trovato is None:
+            ris.note.append(T("Firma detached: il documento firmato non è incluso e non è stato trovato accanto"))
+            return None, None, T("firma detached: documento originale non disponibile")
+        ris.note.append(T("Firma detached verificata sul file accanto: {nome}", nome=trovato[0]))
+        return _in_b64url(trovato[1]) if codifica else trovato[1], True, ""
+    if payload is not None:
+        return None, None, T("contenuto incluso e riferimenti esterni insieme: struttura non ammessa")
+    sigd = sigd if isinstance(sigd, dict) else {}
+    modo, nomi = str(sigd.get("mId", "")), sigd.get("pars")
+    if modo not in (_SIGD + "ObjectIdByURI", _SIGD + "ObjectIdByURIHash"):
+        return None, None, T("riferimento ai documenti firmati non supportato ({modo})", modo=tronca(modo.removeprefix(_SIGD) or "?", 60))
+    if not isinstance(nomi, list) or not nomi or len(nomi) > 1000 or not all(isinstance(n, str) for n in nomi):
+        return None, None, T("struttura JWS non valida")
+    impronte = sigd.get("hashV")
+    algo = _JWS_IMPRONTE.get(str(sigd.get("hashM")).lower())
+    con_impronte = modo.endswith("Hash")
+    if con_impronte and (not isinstance(impronte, list) or len(impronte) != len(nomi)):
+        return None, None, T("struttura JWS non valida")
+    if con_impronte and algo is None:
+        return None, None, T("algoritmo di impronta non supportato")
+    parti = []
+    for i, n in enumerate(nomi):
+        trovato = _leggi_accanto(ris, n)
+        if trovato is None:
+            return None, None, T("firma detached: «{nome}» non disponibile accanto alla firma", nome=tronca(n, 80))
+        dati = _in_b64url(trovato[1]) if codifica else trovato[1]
+        if con_impronte:
+            if _in_b64url(hashlib.new(algo, dati).digest()) != str(impronte[i]).rstrip("=").encode():
+                return None, False, T("l'impronta di «{nome}» non corrisponde: documento alterato dopo la firma", nome=trovato[0])
+        else:
+            parti.append(dati)
+    ris.note.append(T("Firma detached verificata sul file accanto: {nome}", nome=", ".join(tronca(n, 80) for n in nomi[:20])))
+    return b"".join(parti), True, ""
+
+
+def verifica_jws(cert, prot_grezza: str, prot: dict, contenuti: List[bytes], firma_b64: str) -> Tuple[Optional[bool], str]:
+    """Firma crittografica di un JWS su uno dei contenuti ammessi. -> (True/False/None, messaggio)"""
+    alg = prot.get("alg")
+    if alg == "none" or not isinstance(alg, str):
+        return False, T("nessuna firma crittografica: algoritmo «none» o assente")
+    if alg.startswith("HS"):
+        return False, T("{alg} usa una chiave condivisa: non è una firma digitale", alg=alg)
+    critici = prot.get("crit", [])
+    if not isinstance(critici, list) or ("crit" in prot and not critici) or not all(isinstance(c, str) and c in prot for c in critici):
+        return False, T("elenco dei parametri critici non valido")
+    ignoti = [c for c in critici if c not in _JWS_CRIT]
+    if ignoti:
+        return None, T("parametro critico non supportato ({nome})", nome=tronca(ignoti[0], 60))
+    if not isinstance(prot.get("b64", True), bool) or ("b64" in prot and "b64" not in critici):
+        return False, T("parametro b64 non valido")
+    if alg not in _JWS_ALG:
+        return None, T("algoritmo di firma '{algo}' non supportato", algo=tronca(alg, 40))
+    genere, nome_h = _JWS_ALG[alg]
+    try:
+        firma = _da_b64url(firma_b64)
+        chiave = serialization.load_der_public_key(cert['tbs_certificate']['subject_public_key_info'].dump())
+        adatta = (isinstance(chiave, rsa.RSAPublicKey) if genere in ("rsa", "pss") else
+                  isinstance(chiave, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)) if genere == "eddsa" else
+                  isinstance(chiave, ec.EllipticCurvePublicKey) and chiave.curve.name == genere)
+        if not adatta:
+            return False, T("la chiave del certificato non è del tipo richiesto da {alg}", alg=alg)
+        h = _HASH_CLASSI[nome_h]() if nome_h else None
+        if genere not in ("rsa", "pss", "eddsa"):
+            lato = (chiave.curve.key_size + 7) // 8
+            if len(firma) != 2 * lato:
+                return False, T("firma crittografica non valida: documento alterato o firma corrotta")
+            firma = encode_dss_signature(int.from_bytes(firma[:lato], "big"), int.from_bytes(firma[lato:], "big"))
+        for contenuto in contenuti:
+            dati = prot_grezza.encode("ascii") + b"." + contenuto
+            try:
+                if genere == "rsa":
+                    chiave.verify(firma, dati, padding.PKCS1v15(), h)
+                elif genere == "pss":
+                    chiave.verify(firma, dati, padding.PSS(mgf=padding.MGF1(h), salt_length=h.digest_size), h)
+                elif genere == "eddsa":
+                    chiave.verify(firma, dati)
+                else:
+                    chiave.verify(firma, dati, ec.ECDSA(h))
+                return True, T("impronta e firma crittografica verificate: documento integro")
+            except InvalidSignature:
+                continue
+        return False, T("firma crittografica non valida: documento alterato o firma corrotta")
+    except Exception as e:
+        return None, T("verifica non eseguibile ({errore})", errore=type(e).__name__)
+
+
+def _data_jws(prot: dict) -> Tuple[Optional[datetime.datetime], str]:
+    iat = prot.get("iat")
+    if isinstance(iat, (int, float)) and not isinstance(iat, bool):
+        try:
+            return datetime.datetime.fromtimestamp(iat, datetime.timezone.utc), T("Parametro iat (JAdES)")
+        except (OverflowError, OSError, ValueError):
+            pass
+    if isinstance(prot.get("sigT"), str):
+        d = parse_iso(prot["sigT"])
+        if d is not None:
+            return d, T("Parametro sigT (JAdES)")
+    return None, ""
+
+
+async def _firma_jades(ris: RisultatoDoc, voce: dict, payload: Optional[str], valida: bool, firma_madre: Optional[str] = None,
+                       prof: int = 0) -> List[FirmaInfo]:
+    """Una firma JAdES con le sue controfirme. firma_madre: valore (base64url) della firma che questa controfirma."""
+    fi = FirmaInfo(tipo="Firma" if firma_madre is None else "Controfirma", formato="JAdES")
+    try:
+        prot = _leggi_json(_da_b64url(voce["protected"]))
+        if not isinstance(prot, dict):
+            raise ValueError
+        fi.valore_firma = _da_b64url(voce["signature"])
+    except ValueError:
+        fi.stato, fi.esito = "error", T("Intestazione firmata (protected) assente o non leggibile")
+        fi.controlli.append(Controllo(T("Certificato"), "error", T("non presente nella firma")))
+        return [fi]
+    etsiu = _elementi_etsiu(voce["header"])
+    fi.data_firma, fi.fonte_data = _data_jws(prot)
+    fi.algo_firma = tronca(str(prot.get("alg", "")), 40)
+    fi.algo_hash = _JWS_ALG.get(fi.algo_firma, ("", ""))[1]
+    cert, certs, legame = _certificato_jws(prot, voce["header"], etsiu)
+    if cert is None:
+        fi.stato, fi.esito = "error", T("Firma JSON senza certificato del firmatario")
+        fi.controlli.append(Controllo(T("Certificato"), "error", T("non presente nella firma")))
+        return [fi]
+    popola_da_cert(fi, cert)
+    if not valida:
+        fi.esito = T("Verifica non eseguita (solo estrazione)")
+        return [fi]
+    if firma_madre is None:
+        contenuto, esito, msg = await asyncio.to_thread(_dati_firmati_jws, ris, prot, payload)
+        contenuti = [] if contenuto is None else [contenuto]
+    else:                                              # la controfirma riguarda il valore della firma madre, mai altro
+        madre = _da_b64url(firma_madre)
+        contenuti, esito, msg = ([firma_madre.encode(), _in_b64url(firma_madre.encode())] if prot.get("b64", True)
+                                 else [madre, firma_madre.encode()]), True, ""
+        if payload and payload.encode("utf-8") not in contenuti:
+            esito, msg = False, T("la controfirma non riguarda questa firma")
+    fi.integrita, fi.integrita_msg = esito, msg
+    if esito is True or prot.get("alg") == "none" or str(prot.get("alg")).startswith("HS"):
+        fi.integrita, fi.integrita_msg = verifica_jws(cert, voce["protected"], prot, contenuti, voce["signature"])
+    fi.controlli.append(controllo_integrita(fi))
+    fi.controlli.append(legame)
+    msg_marca = ""
+    gettoni = next((e["sigTst"].get("tstTokens") for e in etsiu if isinstance(e.get("sigTst"), dict)), None)
+    if gettoni:
+        try:
+            token = cms.ContentInfo.load(base64.b64decode("".join(gettoni[0]["val"].split())))
+            fi.marca_valida, fi.marca_temporale, fi.marca_tsa, msg_marca = await verifica_marca(token, voce["signature"].encode())
+        except Exception as e:
+            fi.marca_valida, msg_marca = None, T("marca non leggibile ({errore})", errore=type(e).__name__)
+    if any("arcTst" in e for e in etsiu):
+        fi.note.append(T("Marca temporale d'archivio presente ma non verificata"))
+    await _controlli_certificato(fi, cert, certs, msg_marca)
+    out = [fi]
+    if prof < 4:
+        for e in etsiu:
+            if "cSig" not in e:
+                continue
+            try:
+                c = e["cSig"]
+                c = leggi_jws(c.encode("utf-8") if isinstance(c, str) else c)
+                voci = c["firme"]
             except Exception:
-                pass
-        sm = firma.find(_DS + "SignedInfo/" + _DS + "SignatureMethod")
-        rm = firma.find(_DS + "SignedInfo/" + _DS + "Reference/" + _DS + "DigestMethod")
-        fi.algo_firma = (sm.get("Algorithm", "").rsplit("#", 1)[-1] if sm is not None else "")
-        fi.algo_hash = (_alg_hash_xml(rm.get("Algorithm", "")) or "") if rm is not None else ""
+                fi.note.append(T("Controfirma non leggibile"))
+                continue
+            for v in voci[:50]:
+                out += await _firma_jades(ris, v, c["payload"], valida, voce["signature"], prof + 1)
+    return out
+
+
+def _codifiche_jws(j: dict) -> set:
+    """Valori di b64 (RFC 7797) dichiarati dalle firme: devono essere uguali per tutte."""
+    out = set()
+    for f in j["firme"]:
+        try:
+            out.add(_leggi_json(_da_b64url(f["protected"])).get("b64", True) is not False)
+        except (ValueError, AttributeError):
+            pass
+    return out
+
+
+def contenuto_jws(dati: bytes) -> bytes:
+    """Documento incluso in una firma JAdES (JWS Payload)."""
+    j = leggi_jws(dati)
+    if j is None:
+        raise ValueError(T("busta non valida"))
+    if not j["payload"]:
+        raise ValueError(T("contenuto assente (firma detached)"))
+    return j["payload"].encode("utf-8") if _codifiche_jws(j) == {False} else _da_b64url(j["payload"])
+
+
+def _nome_da_jades(nome: str, dati: bytes) -> str:
+    """"doc.pdf.json" -> "doc.pdf"; "firma.json" con un PDF dentro -> "firma.pdf"."""
+    base, ext = os.path.splitext(nome)
+    nome = nome_per_contenuto(base if ext.lower() in ESTENSIONI_JADES else nome, dati)
+    return nome + ".json" if not _estensione_vera(nome) and dati.lstrip()[:1] in (b"{", b"[") else nome
+
+
+async def analizza_jades_dati(ris: RisultatoDoc, dati: bytes, valida: bool = True):
+    try:
+        j = await asyncio.to_thread(leggi_jws, dati)
+    except ValueError as e:
+        ris.errore = T("Firma JSON non leggibile ({errore})", errore=e)
+        return
+    if j is None:
+        return                                         # un JSON qualunque: nessuna firma
+    if len(j["firme"]) > 200:
+        ris.errore = T("Firma JSON non leggibile ({errore})", errore=T("troppe firme"))
+        return
+    if len(_codifiche_jws(j)) > 1:
+        ris.errore = T("Firma JSON non leggibile ({errore})", errore=T("struttura JWS ambigua"))
+        return
+    for voce in j["firme"]:
+        ris.firme += await _firma_jades(ris, voce, j["payload"], valida)
+    ris.note = list(dict.fromkeys(ris.note))
+    if j["payload"]:
+        try:
+            contenuto = contenuto_jws(dati)
+        except ValueError:
+            return
+        ris.estraibile = True
+        ris.tipo_contenuto = sniff_contenuto(contenuto)[0]
+        ris.nome_contenuto = _nome_da_jades(ris.nome, contenuto)
+        if ris.tipo_contenuto == "XML" and len(contenuto) < 30_000_000:
+            ris.fattura = riepilogo_fattura(contenuto)
+
+
+# ============================================================ MOTORE: ASiC (ETSI EN 319 162-1 e 162-2)
+# Contenitore ZIP con i documenti e, in META-INF, le firme staccate: CAdES, XAdES oppure marche temporali.
+# ASiC-S = un documento; ASiC-E = piu' documenti, firmati tramite ASiCManifest (CAdES, marche) o i riferimenti XAdES.
+# Lo ZIP e' un dato non fidato: limiti di numero e dimensione, niente nomi doppi, niente percorsi che escano dalla cartella.
+MAX_ASIC = 500_000_000                 # byte decompressi in tutto
+MAX_VOCI_ASIC = 5000
+MAX_META_ASIC = 30_000_000             # una firma o un manifesto
+_RE_META = re.compile(r"meta-inf/", re.IGNORECASE)
+_RE_FIRMA_CADES = re.compile(r"meta-inf/.*signature.*\.(?:p7s|p7m)\Z", re.IGNORECASE)
+_RE_FIRMA_XADES = re.compile(r"meta-inf/.*signatures.*\.xml\Z", re.IGNORECASE)
+_RE_MARCA = re.compile(r"meta-inf/.*timestamp.*\.tst\Z", re.IGNORECASE)
+_RE_MANIFESTO = re.compile(r"meta-inf/.*asic(archive|evidencerecord)?manifest.*\.xml\Z", re.IGNORECASE)
+_RE_EVIDENZA = re.compile(r"meta-inf/.*evidencerecord.*\.(?:ers|xml)\Z", re.IGNORECASE)
+
+
+def _nome_zip(voce: zipfile.ZipInfo) -> str:
+    nome = voce.filename
+    if not voce.flag_bits & 0x800:                     # molti programmi scrivono UTF-8 senza dichiararlo
+        try:
+            nome = nome.encode("cp437").decode("utf-8")
+        except UnicodeError:
+            pass
+    return nome.replace("\\", "/").lstrip("/")
+
+
+def tipo_asic(sorgente) -> str:
+    """'.asics' / '.asice' se lo ZIP (percorso o file aperto) e' un contenitore ASiC, altrimenti ''."""
+    try:
+        with zipfile.ZipFile(sorgente) as z:
+            if len(z.infolist()) > MAX_VOCI_ASIC:
+                return ""
+            nomi = [_nome_zip(v) for v in z.infolist()]
+            mime = b""
+            if "mimetype" in nomi:
+                with z.open("mimetype") as f:
+                    mime = f.read(200)
+    except Exception:
+        return ""
+    if b"vnd.etsi.asic-s" in mime:
+        return ".asics"
+    if b"vnd.etsi.asic-e" in mime:
+        return ".asice"
+    if b"opendocument" in mime or b"epub" in mime:
+        return ""                                      # documenti ODF ed EPUB firmati: altro formato
+    meta = [n for n in nomi if _RE_META.match(n)]
+    if any(_RE_MANIFESTO.match(n) for n in meta):
+        return ".asice"
+    if any(r.match(n) for n in meta for r in (_RE_FIRMA_CADES, _RE_FIRMA_XADES, _RE_MARCA, _RE_EVIDENZA)):
+        return ".asics" if sum(1 for n in nomi if not _RE_META.match(n) and n != "mimetype" and not n.endswith("/")) == 1 else ".asice"
+    return ""
+
+
+class ContenitoreASiC:
+    """Lettura controllata dello ZIP. ValueError se e' pericoloso, ambiguo o rovinato."""
+
+    def __init__(self, dati: bytes):
+        try:
+            self.zip = zipfile.ZipFile(io.BytesIO(dati))
+        except Exception:
+            raise ValueError(T("contenitore ZIP non leggibile"))
+        voci = [v for v in self.zip.infolist() if not v.filename.endswith(("/", "\\"))]
+        if len(voci) > MAX_VOCI_ASIC or sum(v.file_size for v in voci) > MAX_ASIC:
+            raise ValueError(T("contenitore troppo grande: possibile file costruito per bloccare il programma"))
+        self.voci = {}
+        for v in voci:
+            nome = _nome_zip(v)
+            if nome in self.voci:
+                raise ValueError(T("il nome «{nome}» compare più volte nel contenitore: possibile manomissione", nome=tronca(nome, 80)))
+            if v.flag_bits & 1:
+                raise ValueError(T("contenitore protetto da password"))
+            if v.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError(T("compressione non ammessa nei contenitori ASiC"))
+            self.voci[nome] = v
+        self.documenti = [n for n in self.voci if not _RE_META.match(n) and n != "mimetype"]
+        self.coperti: set = set()                      # file verificati dalla firma in esame
+        self._impronte = {}
+
+    def leggi(self, nome: str, massimo: int = MAX_ASIC) -> bytes:
+        v = self.voci[nome]
+        if v.file_size > massimo:
+            raise ValueError(T("contenitore troppo grande: possibile file costruito per bloccare il programma"))
+        try:
+            pezzi = []                                 # a blocchi: una dimensione dichiarata falsa non riempie la memoria
+            with self.zip.open(v) as f:
+                while pezzo := f.read(1 << 20):
+                    pezzi.append(pezzo)
+            return b"".join(pezzi)
+        except Exception:
+            raise ValueError(T("«{nome}» è danneggiato", nome=tronca(nome, 80)))
+
+    def impronta(self, nome: str, algo: str) -> bytes:
+        if (nome, algo) not in self._impronte:
+            self._impronte[nome, algo] = hashlib.new(algo, self.leggi(nome)).digest()
+        return self._impronte[nome, algo]
+
+    def trova(self, uri: Optional[str]) -> Optional[str]:
+        """File indicato da un riferimento: relativo alla radice del contenitore (EN 319 162-1, A.6), mai fuori."""
+        if uri is None:                                # riferimento implicito: l'unico documento di un ASiC-S
+            return self.documenti[0] if len(self.documenti) == 1 else None
+        for nome in (urllib.parse.unquote(uri), uri):
+            nome = nome.lstrip("/").removeprefix("./")
+            if nome in self.voci:
+                return nome
+        return None
+
+    def leggi_manifesto(self, nome: str) -> Tuple[Optional[str], List[Tuple[str, Optional[str], str]]]:
+        """ASiCManifest: -> (file di firma o marca, [(uri, algoritmo, impronta base64)])"""
+        try:
+            radice = etree.fromstring(self.leggi(nome, MAX_META_ASIC), _parser_xml())
+        except etree.XMLSyntaxError:
+            raise ValueError(T("«{nome}» è danneggiato", nome=tronca(nome, 80)))
+        rif, righe = None, []
+        for e in radice:
+            if _loc(e.tag) == "SigReference":
+                rif = e.get("URI")
+            elif _loc(e.tag) == "DataObjectReference":
+                dm, dv = e.find(_DS + "DigestMethod"), e.find(_DS + "DigestValue")
+                righe.append((e.get("URI") or "", _alg_hash_xml(dm.get("Algorithm", "")) if dm is not None else None,
+                              "".join((dv.text or "").split()) if dv is not None else ""))
+        return (self.trova(rif) if rif else None), righe
+
+    def verifica_manifesto(self, righe) -> Tuple[Optional[bool], str]:
+        """Impronte dei file elencati nel manifesto; quelli che tornano finiscono in self.coperti."""
+        if not righe:
+            return False, T("il manifesto non elenca alcun documento")
+        for uri, algo, attesa in righe:
+            nome = self.trova(uri)
+            if nome is None:
+                return False, T("«{nome}» non trovato nel contenitore", nome=tronca(uri, 80))
+            if algo is None:
+                return None, T("algoritmo di impronta non supportato")
+            if base64.b64encode(self.impronta(nome, algo)).decode() != attesa:
+                return False, T("l'impronta di «{nome}» non corrisponde: documento alterato dopo la firma", nome=tronca(nome, 80))
+            self.coperti.add(nome)
+        return True, ""
+
+    def verifica_riferimento(self, rif) -> Tuple[Optional[bool], str]:
+        """ds:Reference di una firma XAdES a un file del contenitore."""
+        uri = rif.get("URI")
+        nome = self.trova(uri)
+        if nome is None:
+            if uri is not None and re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", uri):
+                return None, T("riferimento esterno non verificabile ({uri})", uri=tronca(uri, 80))
+            return False, T("«{nome}» non trovato nel contenitore", nome=tronca(uri or "?", 80))
+        c14n = None
+        trasf = rif.find(_DS + "Transforms")
+        for t in (trasf if trasf is not None else []):
+            if not isinstance(t.tag, str):
+                continue
+            if c14n is not None or "c14n" not in t.get("Algorithm", ""):
+                return None, T("trasformazione non supportata ({alg})", alg=tronca(t.get("Algorithm", ""), 80))
+            c14n = (t.get("Algorithm"), _prefissi_c14n(t))
+        dm, dv = rif.find(_DS + "DigestMethod"), rif.find(_DS + "DigestValue")
+        algo = _alg_hash_xml(dm.get("Algorithm", "")) if dm is not None else None
+        if algo is None or dv is None:
+            return None, T("algoritmo di impronta non supportato")
+        if c14n is None:
+            calcolata = self.impronta(nome, algo)
+        else:
+            albero = etree.parse(io.BytesIO(self.leggi(nome)), _parser_xml())
+            calcolata = hashlib.new(algo, _c14n(albero, *c14n)).digest()
+        if base64.b64encode(calcolata).decode() != "".join((dv.text or "").split()):
+            return False, T("l'impronta di «{nome}» non corrisponde: documento alterato dopo la firma", nome=tronca(nome, 80))
+        self.coperti.add(nome)
+        return True, ""
+
+    def controllo_copertura(self) -> Controllo:
+        """Quali documenti del contenitore riguarda la firma appena verificata."""
+        dentro = [n for n in self.documenti if n in self.coperti]
+        elenco = ", ".join(tronca(n, 80) for n in dentro[:20]) + (" …" if len(dentro) > 20 else "")
+        if not dentro and self.coperti:                # firma altre firme o manifesti, come ammette la norma
+            return Controllo(T("Copertura"), "warn", T("firmati solo file di servizio del contenitore, nessun documento"))
+        if not dentro:
+            return Controllo(T("Copertura"), "error", T("la firma non riguarda alcun documento del contenitore"))
+        if len(dentro) < len(self.documenti):
+            return Controllo(T("Copertura"), "none", T("firmati {n} documenti su {tot}: {elenco}", n=len(dentro), tot=len(self.documenti),
+                                                       elenco=elenco))
+        return Controllo(T("Copertura"), "ok", T("firmati tutti i documenti del contenitore: {elenco}", elenco=elenco))
+
+
+async def _marca_contenitore(token_der: bytes, dati: Optional[bytes], manifesto, copertura: Optional[Controllo],
+                             valida: bool) -> FirmaInfo:
+    """Marca temporale RFC 3161 (.tst) su un documento (ASiC-S) o su un manifesto (ASiC-E)."""
+    fi = FirmaInfo(tipo="Marca temporale del documento", formato="RFC 3161")
+    try:
+        token = cms.ContentInfo.load(token_der)
+        sd = token['content']
+        eci = sd['encap_content_info']
+        if eci['content_type'].native != 'tst_info':
+            raise ValueError
+        info = tsp.TSTInfo.load(byte_ottetti(eci['content']))
+        fi.data_firma = fi.marca_temporale = info['gen_time'].native
+        fi.fonte_data = T("Marca temporale (RFC 3161)")
+        impronta = info['message_imprint']
+        si, certs = sd['signer_infos'][0], certificati_da_sd(sd)
+        cert = trova_cert_signer(si, certs)
+        fi.algo_hash, fi.algo_firma = algoritmi(si)
+        fi.valore_firma = si['signature'].native
+        if cert is None:
+            fi.stato, fi.esito = "error", T("certificato della TSA non incluso nella marca")
+            fi.controlli.append(Controllo(T("Certificato"), "error", T("non presente nella firma")))
+            return fi
+        popola_da_cert(fi, cert)
         if not valida:
             fi.esito = T("Verifica non eseguita (solo estrazione)")
-            ris.firme.append(fi)
+            return fi
+        if dati is None:
+            fi.integrita, fi.integrita_msg = None, T("firma detached: documento originale non disponibile")
+        elif hashlib.new(impronta['hash_algorithm']['algorithm'].native, dati).digest() != impronta['hashed_message'].native:
+            fi.integrita, fi.integrita_msg = False, T("l'impronta del contenuto non corrisponde: documento alterato dopo la firma")
+        else:
+            fi.integrita, fi.integrita_msg = verifica_integrita(si, cert, byte_ottetti(eci['content']))
+            if fi.integrita and manifesto is not None and manifesto[0] is not True:
+                fi.integrita, fi.integrita_msg = manifesto
+    except Exception as e:
+        fi.stato, fi.esito = "error", T("marca non leggibile ({errore})", errore=type(e).__name__)
+        fi.controlli.append(Controllo(T("Marca temporale"), "error", fi.esito))
+        return fi
+    fi.controlli.append(controllo_integrita(fi))
+    if fi.integrita and copertura is not None:
+        fi.controlli.append(copertura)
+    fi.marca_valida, fi.marca_tsa = fi.integrita, fi.firmatario
+    fi.controlli.append(controllo_marca(fi, T("marca del documento: {esito}", esito=fi.integrita_msg)))
+    fi.controlli += await valida_certificato(cert, certs, fi.data_firma, tsa=True)
+    fi.controlli.append(controllo_algoritmi(fi, cert))
+    combina_esito(fi)
+    return fi
+
+
+async def analizza_asic_dati(ris: RisultatoDoc, dati: bytes, valida: bool = True):
+    """Verifica tutte le firme e le marche del contenitore e controlla che nessun documento sia rimasto senza firma."""
+    if etree is None:
+        ris.errore = T("Libreria lxml non disponibile")
+        return
+    ris.formato = {".asics": "ASiC-S", ".asice": "ASiC-E"}.get(tipo_asic(io.BytesIO(dati)), "ASiC")
+    try:
+        c = await asyncio.to_thread(ContenitoreASiC, dati)
+        await _firme_asic(ris, c, valida)
+    except ValueError as e:
+        ris.errore = T("Contenitore ASiC non valido: {errore}", errore=e)
+        return
+    ris.estraibile = bool(c.documenti)
+    if len(c.documenti) == 1:
+        nome = _percorso_sicuro(c.documenti[0])
+        ris.nome_contenuto = os.path.basename(nome)
+        contenuto = await asyncio.to_thread(c.leggi, c.documenti[0])
+        ris.tipo_contenuto = sniff_contenuto(contenuto)[0]
+        if ris.tipo_contenuto == "XML" and len(contenuto) < 30_000_000:
+            ris.fattura = riepilogo_fattura(contenuto)
+    elif c.documenti:
+        ris.note.append(T("Documenti nel contenitore: {elenco}", elenco=", ".join(tronca(n, 80) for n in c.documenti[:50])
+                          + (" …" if len(c.documenti) > 50 else "")))
+    for n in c.documenti[:50]:
+        ext = tipo_documento(n)
+        if ext in _EST_BUSTA + ESTENSIONI_ASIC or (ext == ".pdf" and b"/ByteRange" in c.leggi(n)):
+            ris.note.append(T("«{nome}» ha a sua volta una firma, che qui non è verificata: estrailo e verificalo da solo", nome=tronca(n, 80)))
+
+
+async def _firme_asic(ris: RisultatoDoc, c: ContenitoreASiC, valida: bool):
+    nomi = list(c.voci)
+    firmati, marcati, usati, avvisi = set(), set(), set(), []
+    firme = [n for n in nomi if _RE_FIRMA_CADES.match(n) or _RE_FIRMA_XADES.match(n) or _RE_MARCA.match(n) or _RE_MANIFESTO.match(n)]
+    if len(firme) > 300:
+        raise ValueError(T("troppe firme"))
+
+    def aggiungi(nuove: List[FirmaInfo], dove: set):
+        if len(firme) > 1:
+            for fi in nuove:
+                fi.note.append(T("File della firma: {nome}", nome=tronca(origine, 80)))
+        ris.firme.extend(nuove)
+        if any(fi.integrita for fi in nuove if fi.tipo != "Controfirma"):
+            dove.update(c.coperti)
+
+    async def cades(nome, contenuto, manifesto, copertura):
+        info = e_busta_cms(c.leggi(nome, MAX_META_ASIC))
+        if info is None:
+            raise ValueError(T("«{nome}» è danneggiato", nome=tronca(nome, 80)))
+        # conta solo il file del contenitore: un eventuale contenuto dentro la busta non viene guardato
+        return await analizza_signed_data(info['content'], contenuto, 0, valida, manifesto, copertura)
+
+    for nome in nomi:                                  # ASiC-E con manifesto: la firma o la marca copre il manifesto
+        m = _RE_MANIFESTO.match(nome)
+        if not m:
             continue
-        fi.integrita, fi.integrita_msg, copre = verifica_xmldsig(firma, radice, dati, cert)
-        fi.controlli.append(controllo_integrita(fi))
-        if fi.integrita and copre is False:
-            fi.controlli.append(Controllo(T("Copertura"), "warn", T("la firma copre solo una parte del documento")))
-        fi.controlli.append(legame)
-        msg_marca = ""
-        for e in firma.iter():
-            if isinstance(e.tag, str) and _loc(e.tag) == "EncapsulatedTimeStamp" and e.text and \
-                    any(_loc(x.tag) == "SignatureTimeStamp" for x in e.iterancestors()):   # non le marche di contenuto o d'archivio
-                try:
-                    token = cms.ContentInfo.load(base64.b64decode("".join(e.text.split())))
-                    cm = next((x for x in e.getparent() if isinstance(x.tag, str) and _loc(x.tag) == "CanonicalizationMethod"), None)
-                    alg = cm.get("Algorithm", "") if cm is not None else ""
-                    sv = firma.find(_DS + "SignatureValue")
-                    fi.marca_valida, istante, fi.marca_tsa, msg_marca = await verifica_marca(token, _c14n(sv, alg, _prefissi_c14n(cm)))
-                    fi.marca_temporale = istante
-                except Exception as ex:
-                    fi.marca_valida, msg_marca = None, T("marca non leggibile ({errore})", errore=type(ex).__name__)
-                break
-        fi.controlli.append(controllo_marca(fi, msg_marca))
-        fi.controlli += await valida_certificato(cert, certs, fi.data_firma, fi.marca_temporale if fi.marca_valida else None)
-        fi.controlli.append(controllo_algoritmi(fi, cert))
-        fi.controlli.append(controllo_uso_chiave(cert))
-        t = controllo_tempi(fi)
-        if t is not None:
-            fi.controlli.append(t)
-        combina_esito(fi)
-        ris.firme.append(fi)
+        origine = nome
+        if (m.group(1) or "").lower() == "evidencerecord":
+            usati.add(nome)
+            continue
+        c.coperti = set()
+        firma, righe = c.leggi_manifesto(nome)
+        manifesto = await asyncio.to_thread(c.verifica_manifesto, righe) if valida else None
+        if firma is None:
+            avvisi.append(T("il manifesto «{nome}» non ha la sua firma", nome=tronca(nome, 80)))
+            continue
+        usati.add(firma)
+        archivio = (m.group(1) or "").lower() == "archive"
+        copertura = None if archivio else c.controllo_copertura()
+        if _RE_MARCA.match(firma):
+            aggiungi([await _marca_contenitore(c.leggi(firma, MAX_META_ASIC), c.leggi(nome, MAX_META_ASIC), manifesto, copertura,
+                                               valida)], marcati)
+        elif _RE_EVIDENZA.match(firma):
+            continue
+        else:
+            aggiungi(await cades(firma, c.leggi(nome, MAX_META_ASIC), manifesto, copertura), firmati)
+    for nome in nomi:
+        if nome in usati or _RE_MANIFESTO.match(nome):
+            continue
+        origine = nome
+        c.coperti = set()
+        if _RE_FIRMA_CADES.match(nome) or _RE_MARCA.match(nome):
+            # senza manifesto vale solo per l'unico documento di un ASiC-S; altrimenti non si sa che cosa e' firmato
+            unico = c.documenti[0] if len(c.documenti) == 1 else None
+            contenuto = c.leggi(unico) if unico else None
+            c.coperti = {unico} if unico else set()
+            copertura = c.controllo_copertura()
+            if unico is None:
+                avvisi.append(T("«{nome}» non indica quali documenti firma", nome=tronca(nome, 80)))
+            if _RE_MARCA.match(nome):
+                aggiungi([await _marca_contenitore(c.leggi(nome, MAX_META_ASIC), contenuto, None, copertura, valida)], marcati)
+            else:
+                aggiungi(await cades(nome, contenuto, None, copertura), firmati)
+        elif _RE_FIRMA_XADES.match(nome):
+            dati = c.leggi(nome, MAX_META_ASIC)
+            try:
+                radice = etree.fromstring(dati, _parser_xml())
+            except etree.XMLSyntaxError:
+                raise ValueError(T("«{nome}» è danneggiato", nome=tronca(nome, 80)))
+            elenco = list(radice.iter(_DS + "Signature"))
+            if len(elenco) > 200:
+                raise ValueError(T("troppe firme"))
+            for firma in elenco:
+                c.coperti = set()
+                aggiungi([await _firma_xml(firma, radice, dati, valida, c)], firmati)
+    if any(_RE_EVIDENZA.match(n) for n in nomi):
+        avvisi.append(T("evidence record presente ma non verificato: questo tipo di prova non è supportato"))
+    if valida and ris.firme and all(f.stato != "error" for f in ris.firme):
+        scoperti = [n for n in c.documenti if n not in (firmati or marcati)]
+        if scoperti:
+            avvisi.insert(0, T("documenti senza firma nel contenitore: {elenco}", elenco=", ".join(tronca(n, 80) for n in scoperti[:20])))
+    if ris.firme and not firmati and marcati and valida:
+        ris.note.append(T("Il contenitore ha solo una marca temporale: prova la data dei documenti, non chi li ha firmati"))
+    if avvisi:
+        testo = "; ".join(dict.fromkeys(avvisi))
+        ris.avviso = testo[:1].upper() + testo[1:]
+        ris.note.append(ris.avviso)
+
+
+_RE_NOME_VIETATO = re.compile(r'[<>:"|?*\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+_RE_NOME_RISERVATO = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|\Z)", re.IGNORECASE)
+
+
+def _percorso_sicuro(nome: str) -> str:
+    """Nome di un file del contenitore come percorso relativo che non esce mai dalla cartella di destinazione."""
+    parti = []
+    for p in re.split(r"[\\/]+", nome[-1000:]):
+        p = _RE_NOME_VIETATO.sub("_", p).rstrip(" .").strip()
+        if not p:
+            continue
+        if _RE_NOME_RISERVATO.match(p):
+            p = "_" + p
+        base, ext = os.path.splitext(p)
+        if len(ext) > 12:                              # estensione implausibile: fa parte del nome
+            base, ext = p, ""
+        while len((base + ext).encode("utf-8", "replace")) > 180:       # il limite dei file system e' in byte
+            base = base[:-1]
+        parti.append(base + ext)
+    return os.path.join(*parti[-6:]) if parti else T("documento")
+
+
+def documenti_asic(dati: bytes) -> List[Tuple[str, bytes]]:
+    """Documenti del contenitore (senza firme e manifesti): [(percorso relativo sicuro, contenuto)]."""
+    c = ContenitoreASiC(dati)
+    if not c.documenti:
+        raise ValueError(T("contenuto vuoto"))
+    out, visti = [], set()
+    for n in c.documenti:
+        base, ext = os.path.splitext(_percorso_sicuro(n))
+        nome, k = base + ext, 2
+        while nome.lower() in visti:
+            nome, k = f"{base} ({k}){ext}", k + 1
+        visti.add(nome.lower())
+        out.append((nome, c.leggi(n)))
+    return out
 
 
 ARCHIVIO = ArchivioFiducia()      # qui: la lettura della Trusted List usa la verifica XAdES definita sopra
@@ -2924,7 +3798,16 @@ def _tipo_reale(path: str) -> str:
         return '.xml'
     if t[:2] in (b'MI', b'MB', b'MD') or t.startswith(b'-----BEGIN'):
         return '.p7m'
+    if t[:2] == b'PK':
+        return tipo_asic(path)
+    if t[:1] == b'{' or re.match(rb'[A-Za-z0-9_-]+(?:\.|\Z)', t):      # JWS in JSON o compatto: si legge tutto il file
+        if os.path.getsize(path) <= MAX_JSON:
+            with open(path, 'rb') as f:
+                return '.json' if e_jades(f.read()) else ''
     return ''
+
+
+_FAMIGLIE = (('.p7m', '.p7s'), ESTENSIONI_ASIC, ESTENSIONI_JADES)       # estensioni diverse dello stesso formato
 
 
 async def analizza_file(path: str, valida: bool = True) -> RisultatoDoc:
@@ -2935,11 +3818,12 @@ async def analizza_file(path: str, valida: bool = True) -> RisultatoDoc:
     try:
         ris.dimensione = os.path.getsize(path)
         reale = _tipo_reale(path)
-        if reale and reale != ext and not (reale == '.p7m' and ext == '.p7s'):
+        if reale and reale != ext and not any(reale in f and ext in f for f in _FAMIGLIE):
             if ext in ESTENSIONI_VERIFICA:
                 ris.note.append(T("L'estensione {ext} non corrisponde al contenuto: analizzato come {reale}", ext=ext, reale=reale))
             ext = reale
-        ris.formato = {'.p7m': 'CAdES', '.p7s': 'CAdES', '.pdf': 'PAdES', '.xml': 'XAdES'}.get(ext, '?')
+        ris.formato = ('ASiC' if ext in ESTENSIONI_ASIC else 'JAdES' if ext in ESTENSIONI_JADES else
+                       {'.p7m': 'CAdES', '.p7s': 'CAdES', '.pdf': 'PAdES', '.xml': 'XAdES'}.get(ext, '?'))
         ris.sha256 = await asyncio.to_thread(sha256_file, path)
         if ext in ('.p7m', '.p7s'):
             await analizza_p7m(ris, valida)
@@ -2947,6 +3831,12 @@ async def analizza_file(path: str, valida: bool = True) -> RisultatoDoc:
             await analizza_pdf(ris, valida)
         elif ext == '.xml':
             await analizza_xml(ris, valida)
+        elif ext in ESTENSIONI_ASIC + ESTENSIONI_JADES:
+            if ris.dimensione > MAX_ASIC:
+                raise ValueError(T("file troppo grande"))
+            with open(path, 'rb') as f:
+                dati = f.read()
+            await (analizza_asic_dati if ext in ESTENSIONI_ASIC else analizza_jades_dati)(ris, dati, valida)
         else:
             ris.errore = T("Formato non supportato")
     except PermissionError:
@@ -2963,7 +3853,7 @@ def report_testuale(r: RisultatoDoc) -> str:
     L = [f"{T('File')}: {r.nome}", f"{T('Percorso')}: {r.percorso}", f"{T('Formato')}: {r.formato}",
          f"{T('Dimensione')}: {fmt_size(r.dimensione)}", f"SHA-256: {r.sha256}",
          f"{T('Esito complessivo')}: {etichetta_doc(r)} - {r.esito}", f"{T('Firme rilevate')}: {len(r.firme)}"]
-    if r.nome_contenuto and r.formato == 'CAdES':
+    if r.nome_contenuto and r.estraibile:
         L.append(f"{T('Documento contenuto')}: {r.nome_contenuto} ({T(r.tipo_contenuto)})")
     if r.estr_esito:
         L.append(f"{T('Estrazione')}: {ETICHETTA_ESTRAZIONE[r.estr_esito]} - {r.estr_dettaglio}")
@@ -3187,7 +4077,7 @@ def rapporto_etsi(risultati: List[RisultatoDoc], firma=None) -> bytes:
         poe = _el(vti, NS_VR, "BestSignatureTime")
         _el(poe, NS_VR, "POETime", _iso(fi.marca_temporale) if fi.marca_valida and fi.marca_temporale else ora)
         _el(poe, NS_VR, "TypeOfProof", "urn:etsi:019102:poetype:validation")
-        if fi.formato in ("PAdES", "XAdES") and r.sha256:
+        if fi.formato in ("PAdES", "XAdES") and r.sha256 and not r.formato.startswith("ASiC"):
             did = f"D-{n}"
             oggetti[did] = ("urn:etsi:019102:validationObject:signedData",
                             [("DigestAlgAndValue", bytes.fromhex(r.sha256)), ("URI", urllib.parse.quote(r.nome))])
@@ -3819,6 +4709,18 @@ class DialogoAzione(QDialog):
 
 
 # ============================================================ UI: LAVORI IN SOTTOFONDO
+def da_elaborare(cartella: str, nome: str, estensioni) -> bool:
+    """File da prendere cercando in una cartella: i .json sono ovunque, quindi solo quelli che contengono una firma."""
+    if not supportato(nome, estensioni):
+        return False
+    if tipo_documento(nome) != ".json":
+        return True
+    try:
+        return _tipo_reale(os.path.join(cartella, nome)) == ".json"
+    except OSError:
+        return False
+
+
 class Scansione(QThread):
     avanzamento = pyqtSignal(str, int)
     fine = pyqtSignal(list)
@@ -3837,10 +4739,10 @@ class Scansione(QThread):
                         if self.stop.is_set():
                             break
                         self.avanzamento.emit(radice, len(trovati))
-                        trovati += [os.path.join(radice, n) for n in nomi if supportato(n, self.estensioni)]
+                        trovati += [os.path.join(radice, n) for n in nomi if da_elaborare(radice, n, self.estensioni)]
                 else:
                     trovati += [os.path.join(cartella, n) for n in os.listdir(cartella)
-                                if supportato(n, self.estensioni) and os.path.isfile(os.path.join(cartella, n))]
+                                if os.path.isfile(os.path.join(cartella, n)) and da_elaborare(cartella, n, self.estensioni)]
             except OSError:
                 pass
         self.fine.emit([] if self.stop.is_set() else trovati)
@@ -4083,7 +4985,7 @@ class PannelloDettaglio(QWidget):
 
         agg(T("Apri documento"), "apri", lambda: lotto.apri(ris))
         agg(T("Mostra nella cartella"), "cartella", lambda: mostra_in_cartella(ris.percorso))
-        if ris.formato == "CAdES" and not ris.errore:
+        if ris.estraibile and not ris.errore:
             agg(T("Estrai…"), "scarica", lambda: lotto.estrai_singolo(ris))
         if fi is not None and fi.cert_der:
             agg(T("Certificato"), "certificato", lambda: DialogoCertificato(lotto, fi).exec())
@@ -4234,8 +5136,8 @@ class PannelloLotto(QWidget):
         titoli = QVBoxLayout()
         titoli.setSpacing(0)
         titoli.addWidget(etichetta(T("Estrazione documenti") if self.estrai else T("Verifica firme digitali"), "titoloMedio"))
-        titoli.addWidget(etichetta(T("Estrae il contenuto dei .p7m con il nome pulito e mostra chi ha firmato") if self.estrai
-                                   else T("CAdES (.p7m, .p7s), PAdES (.pdf), XAdES (.xml) e fatture elettroniche"), "attenuato"))
+        titoli.addWidget(etichetta(T("Estrae i documenti da .p7m, ASiC e JAdES con il nome pulito e mostra chi ha firmato") if self.estrai
+                                   else T("CAdES (.p7m, .p7s), PAdES (.pdf), XAdES (.xml), JAdES (.json), ASiC (.asics, .asice) e fatture elettroniche"), "attenuato"))
         testa.addWidget(self.ico_testa)
         testa.addSpacing(6)
         testa.addLayout(titoli, 1)
@@ -4257,7 +5159,7 @@ class PannelloLotto(QWidget):
         testa.addWidget(b_file)
         testa.addWidget(b_cart)
         if not self.estrai:
-            self.b_estrai = pulsante(T("Estrai documenti"), "scarica", suggerimento=T("Estrae i .p7m selezionati, o tutti se non ne selezioni"))
+            self.b_estrai = pulsante(T("Estrai documenti"), "scarica", suggerimento=T("Estrae i documenti dai file selezionati, o da tutti se non ne selezioni"))
             self.b_estrai.clicked.connect(self._estrai_da_verifica)
             testa.addWidget(self.b_estrai)
         testa.addWidget(self.b_report)
@@ -4332,7 +5234,7 @@ class PannelloLotto(QWidget):
         lay.addWidget(self.riga_av)
 
         self.pila = QStackedWidget()
-        self.zona = ZonaRilascio(T("Trascina qui i .p7m da estrarre") if self.estrai else T("Trascina qui i documenti firmati"),
+        self.zona = ZonaRilascio(T("Trascina qui i .p7m, ASiC o JAdES da estrarre") if self.estrai else T("Trascina qui i documenti firmati"),
                                  T("File o cartelle intere: la tabella si riempie mentre lavoro."))
         self.zona.scegli_file.connect(self.scegli_file)
         self.zona.scegli_cartella.connect(self.scegli_cartella)
@@ -4400,7 +5302,7 @@ class PannelloLotto(QWidget):
         return ESTENSIONI_ESTRAI if self.estrai else ESTENSIONI_VERIFICA
 
     def scegli_file(self):
-        filtro = T("Buste P7M (*.p7m *.P7M *.p7m*)") if self.estrai else T("Documenti firmati (*.p7m *.p7s *.pdf *.xml *.p7m*)")
+        filtro = T("Buste P7M, ASiC e JAdES (*.p7m *.P7M *.p7m* *.asics *.scs *.asice *.sce *.json *.jws *.jades)") if self.estrai else T("Documenti firmati (*.p7m *.p7s *.pdf *.xml *.p7m* *.asics *.scs *.asice *.sce *.json *.jws *.jades)")
         percorsi, _ = QFileDialog.getOpenFileNames(self, T("Scegli i documenti"), IMP["ultima_cartella"] or "", filtro + ";;" + T("Tutti i file (*)"))
         if percorsi:
             IMP["ultima_cartella"] = os.path.dirname(percorsi[0])
@@ -4452,7 +5354,7 @@ class PannelloLotto(QWidget):
             return
         elimina = False
         if self.estrai and IMP["elimina_originale"]:
-            elimina = conferma(self, "Eliminare gli originali?", T("Dopo ogni estrazione riuscita il .p7m originale verrà ELIMINATO "
+            elimina = conferma(self, "Eliminare gli originali?", T("Dopo ogni estrazione riuscita il file firmato originale verrà ELIMINATO "
                                                                    "definitivamente (mai se la firma risulta non valida). Confermi?"))
         self.totale, self.fatti, self.t0 = len(percorsi), 0, time.time()
         self.lavoro = Elaborazione(percorsi, estrai=self.estrai, verifica=(not self.estrai) or self.chk_verifica.isChecked(),
@@ -4519,7 +5421,7 @@ class PannelloLotto(QWidget):
         self.b_report.setEnabled(attivo)
         self.b_svuota.setEnabled(attivo)
         if not self.estrai:
-            self.b_estrai.setEnabled(attivo and any(r.formato == "CAdES" and not r.errore for r in self.risultati))
+            self.b_estrai.setEnabled(attivo and any(r.estraibile and not r.errore for r in self.risultati))
         self.pila.setCurrentWidget(self.t if (self.risultati or self.occupato()) else self.zona)
 
     # ---- filtri / ordinamento
@@ -4727,7 +5629,7 @@ class PannelloLotto(QWidget):
         m.addAction(T("Mostra dettagli"), lambda: it.setExpanded(True))
         m.addAction(T("Apri documento"), lambda: self.apri(r))
         m.addAction(T("Mostra nella cartella"), lambda: mostra_in_cartella(r.percorso))
-        if r.formato == "CAdES" and not r.errore:
+        if r.estraibile and not r.errore:
             m.addAction(T("Estrai…"), lambda: self.estrai_singolo(r))
         m.addSeparator()
         if f is not None and f.cert_der:
@@ -4745,8 +5647,12 @@ class PannelloLotto(QWidget):
 
     def apri(self, r: RisultatoDoc):
         try:
-            if r.formato == "CAdES" and not r.errore and not (r.estr_esito in ("ok", "duplicato") and r.originale_eliminato):
-                dati = leggi_contenuto_p7m(r.percorso)
+            if r.estraibile and not r.errore and not (r.estr_esito in ("ok", "duplicato") and r.originale_eliminato):
+                documenti = documenti_contenuti(r.percorso)
+                if len(documenti) > 1:                 # piu' documenti: si apre la cartella, poi sceglie chi usa il programma
+                    apri_con_sistema(salva_documenti(documenti, tempfile.mkdtemp(prefix="p7m_"), r.percorso)[1])
+                    return
+                dati = documenti[0][1]
                 tmp = os.path.join(tempfile.gettempdir(), f"p7m_{r.sha256[:8]}_{r.nome_contenuto or T('documento')}")
                 if not self._conferma_apertura(tmp):
                     return
@@ -4770,6 +5676,15 @@ class PannelloLotto(QWidget):
                                    si | no, no) == si
 
     def estrai_singolo(self, r: RisultatoDoc):
+        if r.formato.startswith("ASiC") and not r.nome_contenuto:          # piu' documenti: si sceglie la cartella
+            c = QFileDialog.getExistingDirectory(self, T("Dove salvo i documenti estratti?"), os.path.dirname(r.percorso))
+            if c:
+                esito, dettaglio = estrai_p7m_su_disco(r.percorso, c)
+                if esito in ("ok", "duplicato"):
+                    self.messaggio.emit(T("Documenti estratti in {cartella}", cartella=dettaglio))
+                else:
+                    avviso(self, "Errore", T("Estrazione non riuscita: {errore}", errore=dettaglio), "error")
+            return
         iniziale = os.path.join(os.path.dirname(r.percorso), r.nome_contenuto or pulisci_nome_file_globale(r.nome))
         p, _ = QFileDialog.getSaveFileName(self, T("Salva documento estratto"), iniziale)
         if not p:
@@ -4777,7 +5692,7 @@ class PannelloLotto(QWidget):
         try:
             if os.path.exists(p) and os.path.samefile(p, r.percorso):
                 raise ValueError(T("la destinazione è il file firmato originale: scegli un altro nome"))
-            dati = leggi_contenuto_p7m(r.percorso)      # prima si legge, poi si scrive: un errore non tocca la destinazione
+            dati = documenti_contenuti(r.percorso)[0][1]      # prima si legge, poi si scrive: un errore non tocca la destinazione
             tmp = p + ".part"
             try:
                 with open(tmp, 'wb') as f:
@@ -4793,7 +5708,7 @@ class PannelloLotto(QWidget):
             avviso(self, "Errore", T("Estrazione non riuscita: {errore}", errore=e), "error")
 
     def _estrai_da_verifica(self):
-        lista = [r.percorso for r in (self._selezionati() or self.risultati) if r.formato == "CAdES" and not r.errore]
+        lista = [r.percorso for r in (self._selezionati() or self.risultati) if r.estraibile and not r.errore]
         if lista:
             self.richiesta_estrazione.emit(lista)
 
@@ -4984,7 +5899,7 @@ class SchedaInizio(QScrollArea):
         lay.addWidget(etichetta(T("Verifica le firme digitali ed estrai i documenti dalle buste .p7m, uno alla volta o a migliaia. "
                                   "I file restano sul tuo computer."), "sottotitolo", True))
         zona = ZonaRilascio(T("Trascina qui i documenti firmati"),
-                            T("File o cartelle: .p7m, .p7s, PDF firmati, XML e fatture elettroniche. Poi scegli se verificare o estrarre."))
+                            T("File o cartelle: .p7m, .p7s, PDF firmati, XML, fatture elettroniche, ASiC e JAdES. Poi scegli se verificare o estrarre."))
         zona.scegli_file.connect(app.scegli_file_inizio)
         zona.scegli_cartella.connect(app.scegli_cartella_inizio)
         lay.addWidget(zona)
@@ -4992,11 +5907,11 @@ class SchedaInizio(QScrollArea):
         lay.addWidget(etichetta(T("COSA VUOI FARE?"), "etichetta"))
         v, e = app.verifica, app.estrazione
         carte = [
-            ("scudo", T("Verifica firme"), ".p7m · .p7s · .pdf · .xml",
+            ("scudo", T("Verifica firme"), ".p7m · .p7s · .pdf · .xml · .asice · .json",
              [T("Scegli i file o un'intera cartella."), T("Integrità, catena, revoca, marca temporale e qualificazione eIDAS per ogni firma."),
               T("Espandi una riga per sapere il perché dell'esito.")],
              [(T("File…"), "documento", lambda: (app.vai(v), v.scegli_file())), (T("Cartella…"), "cartella", lambda: (app.vai(v), v.scegli_cartella()))]),
-            ("pacco", T("Estrai documenti"), T("Buste .p7m, anche annidate o in base64"),
+            ("pacco", T("Estrai documenti"), T("Buste .p7m (anche annidate o in base64), ASiC e JAdES"),
              [T("Scegli i .p7m o una cartella."), T("Ogni documento esce con il nome pulito: niente più «.pdf (1) (1).p7m»."),
               T("In tabella vedi chi ha firmato e l'esito della verifica.")],
              [(T("File…"), "documento", lambda: (app.vai(e), e.scegli_file())), (T("Cartella…"), "cartella", lambda: (app.vai(e), e.scegli_cartella()))]),
@@ -5074,7 +5989,7 @@ class SchedaImpostazioni(QScrollArea):
         self._sezione(T("ESTRAZIONE"))
         self._opzione("estrai_annidati", T("Apri le buste annidate"),
                       T("Se un .p7m contiene un altro .p7m (doppia firma) estrae direttamente il documento finale."))
-        self._opzione("elimina_originale", T("Elimina il .p7m dopo l'estrazione riuscita"),
+        self._opzione("elimina_originale", T("Elimina il file firmato dopo l'estrazione riuscita"),
                       T("Viene chiesta conferma a ogni lotto. Gli originali con firma non valida non vengono mai eliminati."))
         self._opzione("sottocartelle", T("Includi le sottocartelle quando scegli una cartella"), "")
         r = QHBoxLayout()
@@ -5723,7 +6638,7 @@ class Finestra(QMainWindow):
 
     def scegli_file_inizio(self):
         percorsi, _ = QFileDialog.getOpenFileNames(self, T("Scegli i documenti"), IMP["ultima_cartella"] or "",
-                                                   T("Documenti firmati (*.p7m *.p7s *.pdf *.xml *.p7m*)") + ";;" + T("Tutti i file (*)"))
+                                                   T("Documenti firmati (*.p7m *.p7s *.pdf *.xml *.p7m* *.asics *.scs *.asice *.sce *.json *.jws *.jades)") + ";;" + T("Tutti i file (*)"))
         if percorsi:
             IMP["ultima_cartella"] = os.path.dirname(percorsi[0])
             IMP.salva()

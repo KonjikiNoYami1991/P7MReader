@@ -106,7 +106,7 @@ if IS_MAC:
             "NSRequiresAquaSystemAppearance": False,
             "LSApplicationCategoryType": "public.app-category.productivity",
             "CFBundleDocumentTypes": [
-                tipo("Signed document", ["p7m", "p7s"]),
+                tipo("Signed document", ["p7m", "p7s", "asics", "scs", "asice", "sce", "jws", "jades"]),
                 tipo("Signed PDF", ["pdf"]),
                 tipo("Signed XML / FatturaPA", ["xml"]),
             ],

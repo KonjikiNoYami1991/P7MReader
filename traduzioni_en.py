@@ -398,7 +398,6 @@ EN = {
     "Esporta HTML…": "Export HTML…",
     "Svuota": "Clear",
     "Toglie tutte le righe dalla tabella (i file non vengono toccati)": "Removes all rows from the table (files are not touched)",
-    "Estrae i .p7m selezionati, o tutti se non ne selezioni": "Extracts the selected .p7m files, or all of them if none is selected",
     "Destinazione:": "Destination:",
     "Scegli cartella…": "Choose folder…",
     "Cartella in cui salvare i documenti estratti": "Folder where the extracted documents are saved",
@@ -420,15 +419,12 @@ EN = {
     "Avanzamento": "Progress",
     "Annulla": "Cancel",
     "Interrompe l'operazione in corso (Esc)": "Stops the current operation (Esc)",
-    "Trascina qui i .p7m da estrarre": "Drag the .p7m files to extract here",
     "Trascina qui i documenti firmati": "Drag signed documents here",
     "File o cartelle intere: la tabella si riempie mentre lavoro.": "Files or whole folders: the table fills up as I work.",
     "Risultati": "Results",
     "Una riga per firma. Invio o Spazio aprono i dettagli, il tasto Menu apre le azioni.":
         "One row per signature. Enter or Space open the details, the Menu key opens the actions.",
     "Cartella di destinazione": "Destination folder",
-    "Buste P7M (*.p7m *.P7M *.p7m*)": "P7M envelopes (*.p7m *.P7M *.p7m*)",
-    "Documenti firmati (*.p7m *.p7s *.pdf *.xml *.p7m*)": "Signed documents (*.p7m *.p7s *.pdf *.xml *.p7m*)",
     "Tutti i file (*)": "All files (*)",
     "Scegli i documenti": "Choose the documents",
     "Scegli una cartella": "Choose a folder",
@@ -437,8 +433,6 @@ EN = {
     "Cerco i file… {n} trovati · {cartella}": "Looking for files… {n} found · {cartella}",
     "Nessun documento supportato trovato.": "No supported document found.",
     "I documenti scelti non sono supportati o sono già in tabella.": "The chosen documents are not supported or are already in the table.",
-    "Dopo ogni estrazione riuscita il .p7m originale verrà ELIMINATO definitivamente (mai se la firma risulta non valida). Confermi?":
-        "After each successful extraction the original .p7m will be PERMANENTLY DELETED (never if the signature is invalid). Continue?",
     "In corso: {nome}": "Processing: {nome}",
     "Annullato: {n} documenti in {s} s": "Cancelled: {n} documents in {s} s",
     "Completato: {n} documenti in {s} s": "Completed: {n} documents in {s} s",
@@ -479,21 +473,14 @@ EN = {
     "Impostazioni": "Settings",
     "Estrazione documenti": "Document extraction",
     "Verifica firme digitali": "Digital signature verification",
-    "Estrae il contenuto dei .p7m con il nome pulito e mostra chi ha firmato":
-        "Extracts the content of .p7m files with a clean name and shows who signed",
-    "CAdES (.p7m, .p7s), PAdES (.pdf), XAdES (.xml) e fatture elettroniche":
-        "CAdES (.p7m, .p7s), PAdES (.pdf), XAdES (.xml) and Italian e-invoices",
     "Benvenuto": "Welcome",
     "Verifica le firme digitali ed estrai i documenti dalle buste .p7m, uno alla volta o a migliaia. I file restano sul tuo computer.":
         "Verify digital signatures and extract documents from .p7m envelopes, one at a time or by the thousand. Files never leave your computer.",
-    "File o cartelle: .p7m, .p7s, PDF firmati, XML e fatture elettroniche. Poi scegli se verificare o estrarre.":
-        "Files or folders: .p7m, .p7s, signed PDFs, XML and e-invoices. Then choose whether to verify or extract.",
     "COSA VUOI FARE?": "WHAT DO YOU WANT TO DO?",
     "Scegli i file o un'intera cartella.": "Choose files or a whole folder.",
     "Integrità, catena, revoca, marca temporale e qualificazione eIDAS per ogni firma.":
         "Integrity, chain, revocation, timestamp and eIDAS qualification for every signature.",
     "Espandi una riga per sapere il perché dell'esito.": "Expand a row to see why it got that result.",
-    "Buste .p7m, anche annidate o in base64": ".p7m envelopes, also nested or base64",
     "Scegli i .p7m o una cartella.": "Choose .p7m files or a folder.",
     "Ogni documento esce con il nome pulito: niente più «.pdf (1) (1).p7m».": "Every document comes out with a clean name: no more «.pdf (1) (1).p7m».",
     "In tabella vedi chi ha firmato e l'esito della verifica.": "The table shows who signed and the verification result.",
@@ -544,7 +531,6 @@ EN = {
     "Apri le buste annidate": "Open nested envelopes",
     "Se un .p7m contiene un altro .p7m (doppia firma) estrae direttamente il documento finale.":
         "If a .p7m contains another .p7m (double signature) the final document is extracted directly.",
-    "Elimina il .p7m dopo l'estrazione riuscita": "Delete the .p7m after a successful extraction",
     "Viene chiesta conferma a ogni lotto. Gli originali con firma non valida non vengono mai eliminati.":
         "Confirmation is asked for every batch. Originals with an invalid signature are never deleted.",
     "Includi le sottocartelle quando scegli una cartella": "Include subfolders when choosing a folder",
@@ -691,4 +677,84 @@ EN = {
     'Contenuto potenzialmente pericoloso': 'Potentially dangerous content',
     '«{nome}» può eseguire codice sul tuo computer. Lo apro comunque?': '“{nome}” can run code on your computer. Open it anyway?',
     'la destinazione è il file firmato originale: scegli un altro nome': 'the destination is the original signed file: choose another name',
+
+    # ---------------------------------------------------------------- ASiC e JAdES
+    "Estrae i documenti dai file selezionati, o da tutti se non ne selezioni":
+        "Extracts the documents from the selected files, or from all of them if none is selected",
+    "Trascina qui i .p7m, ASiC o JAdES da estrarre": "Drag the .p7m, ASiC or JAdES files to extract here",
+    "Buste P7M, ASiC e JAdES (*.p7m *.P7M *.p7m* *.asics *.scs *.asice *.sce *.json *.jws *.jades)":
+        "P7M, ASiC and JAdES files (*.p7m *.P7M *.p7m* *.asics *.scs *.asice *.sce *.json *.jws *.jades)",
+    "Documenti firmati (*.p7m *.p7s *.pdf *.xml *.p7m* *.asics *.scs *.asice *.sce *.json *.jws *.jades)":
+        "Signed documents (*.p7m *.p7s *.pdf *.xml *.p7m* *.asics *.scs *.asice *.sce *.json *.jws *.jades)",
+    "Dopo ogni estrazione riuscita il file firmato originale verrà ELIMINATO definitivamente (mai se la firma risulta non valida). Confermi?":
+        "After each successful extraction the original signed file will be permanently DELETED (never if the signature is invalid). Confirm?",
+    "Estrae i documenti da .p7m, ASiC e JAdES con il nome pulito e mostra chi ha firmato":
+        "Extracts the documents from .p7m, ASiC and JAdES files with a clean name and shows who signed",
+    "CAdES (.p7m, .p7s), PAdES (.pdf), XAdES (.xml), JAdES (.json), ASiC (.asics, .asice) e fatture elettroniche":
+        "CAdES (.p7m, .p7s), PAdES (.pdf), XAdES (.xml), JAdES (.json), ASiC (.asics, .asice) and Italian e-invoices",
+    "File o cartelle: .p7m, .p7s, PDF firmati, XML, fatture elettroniche, ASiC e JAdES. Poi scegli se verificare o estrarre.":
+        "Files or folders: .p7m, .p7s, signed PDFs, XML, e-invoices, ASiC and JAdES. Then choose whether to verify or extract.",
+    "Buste .p7m (anche annidate o in base64), ASiC e JAdES": ".p7m envelopes (also nested or base64), ASiC and JAdES",
+    "Elimina il file firmato dopo l'estrazione riuscita": "Delete the signed file after a successful extraction",
+    "Dove salvo i documenti estratti?": "Where should the extracted documents be saved?",
+    "Documenti estratti in {cartella}": "Documents extracted to {cartella}",
+    "documenti": "documents",
+    "file troppo grande": "file too large",
+    "Contenitore ASiC non valido: {errore}": "Invalid ASiC container: {errore}",
+    "Documenti nel contenitore: {elenco}": "Documents in the container: {elenco}",
+    "File della firma: {nome}": "Signature file: {nome}",
+    "Il contenitore ha solo una marca temporale: prova la data dei documenti, non chi li ha firmati":
+        "The container only has a timestamp: it proves the date of the documents, not who signed them",
+    "compressione non ammessa nei contenitori ASiC": "compression method not allowed in ASiC containers",
+    "contenitore ZIP non leggibile": "ZIP container not readable",
+    "contenitore protetto da password": "password-protected container",
+    "contenitore troppo grande: possibile file costruito per bloccare il programma":
+        "container too large: possibly a file built to freeze the program",
+    "documenti senza firma nel contenitore: {elenco}": "unsigned documents in the container: {elenco}",
+    "evidence record presente ma non verificato: questo tipo di prova non è supportato":
+        "evidence record present but not verified: this type of evidence is not supported",
+    "firmati tutti i documenti del contenitore: {elenco}": "all documents in the container are signed: {elenco}",
+    "firmati {n} documenti su {tot}: {elenco}": "{n} of {tot} documents signed: {elenco}",
+    "il manifesto non elenca alcun documento": "the manifest does not list any document",
+    "il manifesto «{nome}» non ha la sua firma": "the signature of manifest «{nome}» is missing",
+    "il nome «{nome}» compare più volte nel contenitore: possibile manomissione":
+        "the name «{nome}» appears more than once in the container: possible tampering",
+    "l'impronta di «{nome}» non corrisponde: documento alterato dopo la firma":
+        "the digest of «{nome}» does not match: document altered after signing",
+    "la controfirma non riguarda questa firma": "the countersignature does not refer to this signature",
+    "la firma non riguarda alcun documento del contenitore": "the signature does not refer to any document in the container",
+    "«{nome}» ha a sua volta una firma, che qui non è verificata: estrailo e verificalo da solo":
+        "«{nome}» has a signature of its own, not verified here: extract it and verify it separately",
+    "«{nome}» non indica quali documenti firma": "«{nome}» does not say which documents it signs",
+    "«{nome}» non trovato nel contenitore": "«{nome}» not found in the container",
+    "«{nome}» è danneggiato": "«{nome}» is damaged",
+    "firmati solo file di servizio del contenitore, nessun documento": "only service files of the container are signed, no document",
+    "troppe firme": "too many signatures",
+    "Firma JSON non leggibile ({errore})": "JSON signature not readable ({errore})",
+    "Firma JSON senza certificato del firmatario": "JSON signature without signer certificate",
+    "Intestazione firmata (protected) assente o non leggibile": "Protected header missing or not readable",
+    "Controfirma non leggibile": "Countersignature not readable",
+    "Marca temporale d'archivio presente ma non verificata": "Archive timestamp present but not verified",
+    "Parametro iat (JAdES)": "iat parameter (JAdES)",
+    "Parametro sigT (JAdES)": "sigT parameter (JAdES)",
+    "JSON troppo annidato": "JSON nested too deeply",
+    "nomi ripetuti nel JSON": "repeated names in the JSON",
+    "struttura JWS ambigua": "ambiguous JWS structure",
+    "struttura JWS non valida": "invalid JWS structure",
+    "contenuto incluso e riferimenti esterni insieme: struttura non ammessa":
+        "embedded content and external references together: structure not allowed",
+    "contenuto non leggibile (base64url)": "content not readable (base64url)",
+    "elenco dei parametri critici non valido": "invalid list of critical parameters",
+    "parametro b64 non valido": "invalid b64 parameter",
+    "parametro critico non supportato ({nome})": "unsupported critical parameter ({nome})",
+    "riferimento ai documenti firmati non supportato ({modo})": "unsupported reference to the signed documents ({modo})",
+    "firma detached: «{nome}» non disponibile accanto alla firma": "detached signature: «{nome}» not available next to the signature",
+    "il certificato (x5c) è nell'intestazione firmata": "the certificate (x5c) is in the protected header",
+    "l'impronta firmata corrisponde al certificato usato": "the signed digest matches the certificate used",
+    "l'impronta firmata indica un certificato diverso da quello incluso":
+        "the signed digest points to a different certificate than the one included",
+    "nessun riferimento firmato al certificato": "no signed reference to the certificate",
+    "la chiave del certificato non è del tipo richiesto da {alg}": "the certificate key is not of the type required by {alg}",
+    "nessuna firma crittografica: algoritmo «none» o assente": "no cryptographic signature: algorithm «none» or missing",
+    "{alg} usa una chiave condivisa: non è una firma digitale": "{alg} uses a shared key: it is not a digital signature",
 }

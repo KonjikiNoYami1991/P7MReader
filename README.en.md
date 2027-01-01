@@ -9,7 +9,7 @@
 # P7MReader
 
 **Digital signature verification and document extraction from `.p7m` envelopes, one at a time or by the thousand.**
-Checks CAdES (`.p7m`, `.p7s`), PAdES (signed PDFs) and XAdES (`.xml`, Italian FatturaPA e-invoices) signatures with a chain of trust to the **Italian AgID Trusted List (eIDAS)**, tells you *why* each signature is valid or not, and extracts the documents with a clean file name — **your files never leave your computer**.
+Checks CAdES (`.p7m`, `.p7s`), PAdES (signed PDFs), XAdES (`.xml`, Italian FatturaPA e-invoices) and JAdES (`.json`, `.jws`) signatures, also inside ASiC containers (`.asice`, `.asics`), with a chain of trust to the **Italian AgID Trusted List (eIDAS)**, tells you *why* each signature is valid or not, and extracts the documents with a clean file name — **your files never leave your computer**.
 For every signature it applies the **eIDAS Article 32** requirements item by item, gives the **ETSI EN 319 102-1** outcome and saves the European **ETSI TS 119 102-2** validation report, optionally signed.
 
 ![Signature verification](docs/screenshot-en.png)
@@ -29,6 +29,7 @@ For every signature it applies the **eIDAS Article 32** requirements item by ite
   - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Updates](#updates)
 - [The verification engine](#the-verification-engine)
+  - [JAdES signatures and ASiC containers](#jades-signatures-and-asic-containers)
   - [A Trusted List you can trust](#a-trusted-list-you-can-trust)
   - [The same engine in PostaReader](#the-same-engine-in-postareader)
 - [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32)
@@ -376,8 +377,8 @@ For every signature (and countersignature) these checks are performed and shown:
 
 | Check | What it verifies |
 |---|---|
-| **Document integrity** | Content digest and cryptographic signature (RSA, RSA-PSS, ECDSA, EdDSA). For PDFs also **changes after signing**; for XAdES references, transforms and `SignedInfo` |
-| **Signature-certificate binding** | `signing-certificate` attribute (CAdES/PAdES) or `SigningCertificate` (XAdES) |
+| **Document integrity** | Content digest and cryptographic signature (RSA, RSA-PSS, ECDSA, EdDSA). For PDFs also **changes after signing**; for XAdES references, transforms and `SignedInfo`; for ASiC containers all the documents covered by the signature |
+| **Signature-certificate binding** | `signing-certificate` attribute (CAdES/PAdES), `SigningCertificate` (XAdES) or digest in the signed header (JAdES) |
 | **Timestamp** | RFC 3161 token truly verified: digest, token signature, TSA certificate up to a trusted root. When valid, the signature is assessed **at that date**; an **eIDAS qualified** timestamp is reported as such |
 | **Certificate validity** | At the timestamp date or (optionally) at the claimed signing date for expired certificates |
 | **Chain of trust** | Up to a root in the AgID Trusted List, the system store (Windows, macOS keychain, the Linux distribution's CA bundle) or the CAs you added; missing intermediates are downloaded via AIA |
@@ -387,6 +388,13 @@ For every signature (and countersignature) these checks are performed and shown:
 | **Algorithms / key usage** | Weak algorithms (SHA-1, MD5, RSA < 2048), end of use on 31/12/2028 for RSA and DSA below 3000 bits and for SHA-224<sup>[25]</sup>, whether the certificate is enabled for signing |
 
 The result is **Verified**, **Warning** or **Invalid**, always with the reason (the first failed check). Every signature also gets the eIDAS Article 32 requirements and the ETSI outcome: see [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32).
+
+### JAdES signatures and ASiC containers
+
+- **JAdES** (`.json`, `.jws`, `.jades`) is the JSON signature format: compact and JSON forms are read, with one or more signatures, countersignatures and the signature timestamp. If the document is not inside the signature, P7MReader looks for it **in the same folder**, under the name written in the signature.
+- **ASiC** (`.asics`, `.scs`, `.asice`, `.sce`) is a ZIP holding the documents and their CAdES or XAdES signatures. Every signature is checked against the documents it declares. A document **changed or removed** gives *Invalid*, one **added without a signature** gives *Warning*.
+
+**What is not verified**: evidence records, JAdES archive timestamps (`arcTst`), JAdES signatures over HTTP headers or with unknown mandatory extensions, documents stored on the Internet. The result says so; when the unverified part matters to the signature, the result is *Warning*, **never *Verified***. P7MReader does not open addresses written in a JAdES signature and rejects signatures with the `none` algorithm or a shared key (`HS256`…). Containers are limited to 500 MB and 5,000 files.
 
 ### A Trusted List you can trust
 
@@ -438,7 +446,7 @@ Checked in **January 2027**. "Obligation" means written in an EU regulation; "gu
 | Implementing Regulation (EU) 2025/1945<sup>[12]</sup>: ETSI TS 119 172-4 V1.1.1 with EN 319 102-1 V1.4.1, TS 119 102-2 V1.4.1, TS 119 612 V2.3.1 | Following these standards gives a **presumption of compliance** with Article 32; it is not the only way to comply. Revocation data for the signer no older than 24 hours | Results, qualification and report follow these standards; the 24-hour limit applies to the ETSI result |
 | ETSI TS 119 312 V2.2.1 (December 2026)<sup>[25]</sup> | **Guidance**: RSA keys below 3000 bits no longer in new certificates after 31/12/2026 and no longer in use after 31/12/2028 | Shown next to the algorithm; "Warning" only after 31/12/2028 without an earlier timestamp |
 | ETSI TS 119 615 V1.4.1<sup>[26]</sup> | Referenced by TS 119 172-4: how to establish that the LOTL and Trusted Lists are authentic | Applied to the LOTL and the Italian list |
-| Implementing Regulation (EU) 2026/248<sup>[27]</sup> | **Obligation for public bodies**: from 23/02/2027 recognise the XAdES, CAdES, PAdES and JAdES formats and ASiC containers | CAdES, PAdES and XAdES are read. **JAdES and ASiC are not supported** |
+| Implementing Regulation (EU) 2026/248<sup>[27]</sup> | **Obligation for public bodies**: from 23/02/2027 recognise the XAdES, CAdES, PAdES and JAdES formats and ASiC containers. JAdES is the new one: the others were already in Decision (EU) 2015/1506 | **All** are read<sup>[29]</sup>, within the limits listed in [JAdES signatures and ASiC containers](#jades-signatures-and-asic-containers) |
 | CAD (Italian Legislative Decree 82/2005) | The reform approved as a preliminary draft in November 2026 is not in force yet<sup>[28]</sup> | No change |
 
 ETSI has already published newer versions of some standards (TS 119 172-4 V1.2.1, TS 119 612 V2.4.1): until the regulation changes, the ones in the table apply.
@@ -481,10 +489,12 @@ ETSI has already published newer versions of some standards (TS 119 172-4 V1.2.1
 26. ETSI, [TS 119 615 V1.4.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/01.04.01_60/ts_119615v010401p.pdf) (May 2026), clause 4.1; European Commission, [pivot LOTL mechanism](https://ec.europa.eu/tools/lotl/pivot-lotl-explanation.html)
 27. Implementing Regulation (EU) 2026/248, signature formats public sector bodies must recognise: [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2026/248/oj)
 28. Cybersecurity360, [reform of the Italian CAD](https://www.cybersecurity360.it/cybersecurity-nazionale/riforma-del-cad-piu-competenze-cyber-ad-acn-e-nuove-regole-per-le-pa/) (26 November 2026, Italian)
+29. ETSI, [TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf) (JAdES), [EN 319 162-1 V1.1.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31916201/01.01.01_60/en_31916201v010101p.pdf) and [EN 319 162-2 V1.1.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31916202/01.01.01_60/en_31916202v010101p.pdf) (ASiC)
 
 ## Extraction
 
 - `.p7m` envelopes, also **nested** (double signature) or **base64/PEM**.
+- **ASiC containers** (also with several documents) and **JAdES** signatures with the document inside. In folders, `.json` files are considered only if they contain a signature.
 - **Clean name**: `.pdf (1) (1).p7m`, `.p7m (2)`, ` - Copia` are removed; the extension comes from the content (PDF, Office, ODF, images, XML…).
 - Same name and same content = *Already present*; different content = `document (2).pdf`.
 - Output next to the originals or in a folder of your choice; optionally deletes the `.p7m` after a successful extraction (never if the signature is invalid, always after confirmation).
@@ -585,7 +595,7 @@ macOS and Linux (`.app` + `.dmg`, or AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.3.3`) is pushed, for Windows, macOS and Linux (the latter in the `ubuntu:22.04` container, to stay compatible with glibc 2.35). Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`), the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`), the system roots and HTTPS test (`packaging/prova_fiducia.py`) and the engine test on untrusted time-stamps, cached outcomes, certified PDFs and extraction (`packaging/prova_motore.py`).
+Releases are built automatically on GitHub Actions when a `v*` tag (e.g. `v3.4.0`) is pushed, for Windows, macOS and Linux (the latter in the `ubuntu:22.04` container, to stay compatible with glibc 2.35). Before publication every package passes the `--selftest`, the updater test (`packaging/prova_aggiornamento.py`), the eIDAS validation and signed ETSI report test (`packaging/prova_convalida.py`), the system roots and HTTPS test (`packaging/prova_fiducia.py`), the engine test on untrusted time-stamps, cached outcomes, certified PDFs and extraction (`packaging/prova_motore.py`) and the JAdES and ASiC format test (`packaging/prova_formati.py`).
 Library versions are pinned: `requirements.txt` for the program, `requirements-build.txt` for building; builds and tests use only those files.
 On every build the bundled copy of the AgID Trusted List is replaced with the official one if it is newer (`packaging/aggiorna_tsl.py`); without a network the existing copy is kept.
 The release text is the version's section of the changelog at the top of `P7MReader.py` (`packaging/note_release.py`); to rewrite the notes of a release already published there is the *Note delle release* workflow. Running *Build* again with the tag of an existing release rebuilds that tag's commit and replaces its packages, fingerprints and notes. The *Pulizia release* workflow deletes every release but one (with their tags); without the word `ELIMINA` in the confirmation field it only does a dry run.

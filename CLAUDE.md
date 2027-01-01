@@ -1,6 +1,6 @@
 # CLAUDE.md: note per le sessioni di sviluppo
 
-P7MReader verifica firme digitali (CAdES, PAdES, XAdES) con Trusted List AgID e LOTL UE ed estrae i documenti dai `.p7m`.
+P7MReader verifica firme digitali (CAdES, PAdES, XAdES, JAdES, contenitori ASiC) con Trusted List AgID e LOTL UE ed estrae i documenti firmati.
 Interfaccia in italiano e inglese; documentazione in **italiano** (`README.md`) e **inglese** (`README.en.md`), da aggiornare insieme.
 
 ## Regole del progetto
@@ -35,6 +35,8 @@ Interfaccia in italiano e inglese; documentazione in **italiano** (`README.md`) 
 Tutto il resto (controlli, esiti, ETSI, Trusted List, radici di sistema, HTTPS, limite di 50 MB ai download) deve coincidere.
 `FIRMATARI_LOTL` contiene i certificati con cui la Commissione firma la LOTL: se cambiano il programma risale dalle pivot LOTL, ma a ogni
 release conviene riallinearli al puntatore «EU» della LOTL. Le norme seguite sono nel README, «Norme applicate».
+Nei formati JAdES e ASiC ciò che non si sa verificare (evidence record, `HttpHeaders`, `crit` sconosciuti, documenti su Internet)
+dà «Attenzione» con il motivo, mai «Verificato» (`arcTst`: solo una nota); `jku`, `x5u` e `jwk` non si usano, e nessun indirizzo scritto in una firma JAdES si apre.
 `"revoca": false` spegne OCSP/CRL, non lo scaricamento dei certificati intermedi (AIA): è voluto, in entrambi.
 
 ## Librerie
@@ -74,6 +76,7 @@ python P7MReader.py --selftest
 python packaging/prova_convalida.py       # art. 32, esiti ETSI, rapporto firmato
 python packaging/prova_fiducia.py         # radici di sistema, file di CA, HTTPS
 python packaging/prova_motore.py          # marche non attendibili, esiti conservati, PDF certificati, estrazione
+python packaging/prova_formati.py         # JAdES e ASiC: esiti, alterazioni, limiti, estrazione
 python packaging/prova_aggiornamento.py   # aggiornatore, con un server locale
 python packaging/genera_indice_readme.py --controlla
 ```

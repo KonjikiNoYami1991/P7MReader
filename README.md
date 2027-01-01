@@ -9,7 +9,7 @@
 # P7MReader
 
 **Verifica delle firme digitali ed estrazione dei documenti dalle buste `.p7m`, uno alla volta o a migliaia.**
-Controlla firme CAdES (`.p7m`, `.p7s`), PAdES (PDF firmati) e XAdES (`.xml`, fatture elettroniche) con catena di fiducia verso la **Trusted List AgID (eIDAS)**, dice per ogni firma *perché* è valida o no, ed estrae i documenti con il nome pulito — **i file restano sul tuo computer**.
+Controlla firme CAdES (`.p7m`, `.p7s`), PAdES (PDF firmati), XAdES (`.xml`, fatture elettroniche) e JAdES (`.json`, `.jws`), anche nei contenitori ASiC (`.asice`, `.asics`), con catena di fiducia verso la **Trusted List AgID (eIDAS)**, dice per ogni firma *perché* è valida o no, ed estrae i documenti con il nome pulito — **i file restano sul tuo computer**.
 Per ogni firma applica i requisiti dell'**art. 32 eIDAS** voce per voce, dà l'esito secondo **ETSI EN 319 102-1** e salva il rapporto di convalida europeo **ETSI TS 119 102-2**, anche firmato.
 
 ![Verifica firme](docs/screenshot.png)
@@ -29,6 +29,7 @@ Per ogni firma applica i requisiti dell'**art. 32 eIDAS** voce per voce, dà l'e
   - [Scorciatoie da tastiera](#scorciatoie-da-tastiera)
 - [Aggiornamenti](#aggiornamenti)
 - [Il motore di verifica](#il-motore-di-verifica)
+  - [Firme JAdES e contenitori ASiC](#firme-jades-e-contenitori-asic)
   - [Una Trusted List di cui fidarsi](#una-trusted-list-di-cui-fidarsi)
   - [Lo stesso motore in PostaReader](#lo-stesso-motore-in-postareader)
 - [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas)
@@ -376,8 +377,8 @@ Per ogni firma (e controfirma) vengono eseguiti e mostrati questi controlli:
 
 | Controllo | Cosa verifica |
 |---|---|
-| **Integrità del documento** | Impronta del contenuto e firma crittografica (RSA, RSA-PSS, ECDSA, EdDSA). Per i PDF anche le **modifiche dopo la firma**; per XAdES riferimenti, trasformazioni e `SignedInfo` |
-| **Legame firma-certificato** | Attributo `signing-certificate` (CAdES/PAdES) o `SigningCertificate` (XAdES) |
+| **Integrità del documento** | Impronta del contenuto e firma crittografica (RSA, RSA-PSS, ECDSA, EdDSA). Per i PDF anche le **modifiche dopo la firma**; per XAdES riferimenti, trasformazioni e `SignedInfo`; per i contenitori ASiC tutti i documenti coperti dalla firma |
+| **Legame firma-certificato** | Attributo `signing-certificate` (CAdES/PAdES), `SigningCertificate` (XAdES) o impronta nell'intestazione firmata (JAdES) |
 | **Marca temporale** | Token RFC 3161 verificato davvero: impronta, firma del token, certificato della TSA fino a una radice attendibile. Se è valida, la firma si valuta **a quella data**; viene indicato se la marca è **qualificata eIDAS** |
 | **Validità del certificato** | Alla data della marca, oppure (opzione) alla data di firma dichiarata per i certificati scaduti |
 | **Catena di fiducia** | Fino a una radice della Trusted List AgID, dell'archivio di sistema (Windows, portachiavi di macOS, raccolta CA della distribuzione Linux) o delle CA aggiunte; i certificati intermedi mancanti si scaricano dall'AIA |
@@ -387,6 +388,13 @@ Per ogni firma (e controfirma) vengono eseguiti e mostrati questi controlli:
 | **Algoritmi / uso della chiave** | Algoritmi deboli (SHA-1, MD5, RSA < 2048), fine d'uso al 31/12/2028 di RSA e DSA sotto i 3000 bit e di SHA-224<sup>[25]</sup>, abilitazione del certificato alla firma |
 
 L'esito è **Verificato**, **Attenzione** o **Non valido**, sempre con il motivo (il primo controllo non superato). Per ogni firma ci sono anche i requisiti dell'art. 32 eIDAS e l'esito ETSI: vedi [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas).
+
+### Firme JAdES e contenitori ASiC
+
+- **JAdES** (`.json`, `.jws`, `.jades`) è la firma in formato JSON: si leggono le forme compatta e JSON, con una o più firme, controfirme e marca temporale della firma. Se il documento non è dentro la firma, P7MReader lo cerca **nella stessa cartella**, con il nome scritto nella firma.
+- **ASiC** (`.asics`, `.scs`, `.asice`, `.sce`) è uno ZIP con i documenti e le loro firme CAdES o XAdES. Ogni firma si controlla sui documenti che dichiara. Un documento **cambiato o tolto** dà *Non valido*, uno **aggiunto senza firma** dà *Attenzione*.
+
+**Cosa non viene verificato**: *evidence record*, marche temporali d'archivio JAdES (`arcTst`), firme JAdES su intestazioni HTTP o con estensioni obbligatorie sconosciute, documenti che stanno su Internet. In questi casi l'esito lo dice; quando la parte non verificata conta per la firma, l'esito è *Attenzione*, **mai *Verificato***. P7MReader non apre gli indirizzi scritti in una firma JAdES e rifiuta le firme con algoritmo `none` o a chiave condivisa (`HS256`…). I contenitori hanno un limite di 500 MB e 5.000 file.
 
 ### Una Trusted List di cui fidarsi
 
@@ -437,7 +445,7 @@ Controllate a **gennaio 2027**. «Obbligo» vuol dire scritto in un regolamento 
 | Regolamento di esecuzione (UE) 2025/1945<sup>[12]</sup>: ETSI TS 119 172-4 V1.1.1 con EN 319 102-1 V1.4.1, TS 119 102-2 V1.4.1, TS 119 612 V2.3.1 | Chi segue questi standard è **presunto conforme** all'art. 32; non è l'unico modo per esserlo. Dati di revoca del firmatario di non più di 24 ore | Esiti, qualificazione e rapporto seguono questi standard; il limite di 24 ore vale per l'esito ETSI |
 | ETSI TS 119 312 V2.2.1 (dicembre 2026)<sup>[25]</sup> | **Indicazione**: chiavi RSA sotto i 3000 bit non più in nuovi certificati dopo il 31/12/2026 e non più in uso dopo il 31/12/2028 | Segnalato accanto all'algoritmo; «Attenzione» solo dopo il 31/12/2028 senza una marca temporale precedente |
 | ETSI TS 119 615 V1.4.1<sup>[26]</sup> | Richiamato da TS 119 172-4: come accertare che LOTL e Trusted List siano autentiche | Applicato alla LOTL e alla lista italiana |
-| Regolamento di esecuzione (UE) 2026/248<sup>[27]</sup> | **Obbligo per gli enti pubblici**: dal 23/02/2027 riconoscere i formati XAdES, CAdES, PAdES, JAdES e i contenitori ASiC | Si leggono CAdES, PAdES e XAdES. **JAdES e ASiC non sono supportati** |
+| Regolamento di esecuzione (UE) 2026/248<sup>[27]</sup> | **Obbligo per gli enti pubblici**: dal 23/02/2027 riconoscere i formati XAdES, CAdES, PAdES, JAdES e i contenitori ASiC. La novità è JAdES: gli altri erano già previsti dalla decisione (UE) 2015/1506 | Si leggono **tutti**<sup>[29]</sup>, con i limiti scritti in [Firme JAdES e contenitori ASiC](#firme-jades-e-contenitori-asic) |
 | CAD (d.lgs. 82/2005) | La riforma approvata in via preliminare a novembre 2026 non è ancora in vigore<sup>[28]</sup> | Nessun cambiamento |
 
 ETSI ha già pubblicato versioni più recenti di alcuni standard (TS 119 172-4 V1.2.1, TS 119 612 V2.4.1): finché il regolamento non cambia, fanno fede quelle citate nella tabella.
@@ -480,10 +488,12 @@ ETSI ha già pubblicato versioni più recenti di alcuni standard (TS 119 172-4 V
 26. ETSI, [TS 119 615 V1.4.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/01.04.01_60/ts_119615v010401p.pdf) (maggio 2026), par. 4.1; Commissione europea, [meccanismo delle pivot LOTL](https://ec.europa.eu/tools/lotl/pivot-lotl-explanation.html)
 27. Regolamento di esecuzione (UE) 2026/248, formati delle firme che gli enti pubblici devono riconoscere: [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2026/248/oj)
 28. Cybersecurity360, [riforma del CAD](https://www.cybersecurity360.it/cybersecurity-nazionale/riforma-del-cad-piu-competenze-cyber-ad-acn-e-nuove-regole-per-le-pa/) (26 novembre 2026)
+29. ETSI, [TS 119 182-1 V1.2.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/01.02.01_60/ts_11918201v010201p.pdf) (JAdES), [EN 319 162-1 V1.1.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31916201/01.01.01_60/en_31916201v010101p.pdf) ed [EN 319 162-2 V1.1.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31916202/01.01.01_60/en_31916202v010101p.pdf) (ASiC)
 
 ## Estrazione
 
 - Buste `.p7m` anche **annidate** (doppia firma) o in **base64/PEM**.
+- **Contenitori ASiC** (anche con più documenti) e firme **JAdES** con il documento dentro. Nelle cartelle i `.json` si considerano solo se contengono una firma.
 - **Nome pulito**: spariscono `.pdf (1) (1).p7m`, `.p7m (2)`, ` - Copia`; l'estensione si ricava dal contenuto (PDF, Office, ODF, immagini, XML…).
 - Stesso nome e stesso contenuto = *Già presente*; contenuto diverso = `documento (2).pdf`.
 - Destinazione accanto agli originali o in una cartella a scelta; opzionalmente elimina il `.p7m` dopo l'estrazione riuscita (mai se la firma non è valida, sempre con conferma).
@@ -582,7 +592,7 @@ macOS e Linux (`.app` + `.dmg`, oppure AppImage + `.tar.gz`):
 ./build_p7mreader.sh
 ```
 
-Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.3.3`) per Windows, macOS e Linux (quest'ultimo nel container `ubuntu:22.04`, per restare compatibili con glibc 2.35). Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`), quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`), quella di radici di sistema e HTTPS (`packaging/prova_fiducia.py`) e quella del motore su marche non attendibili, esiti conservati, PDF certificati ed estrazione (`packaging/prova_motore.py`).
+Le release si costruiscono da sole su GitHub Actions al push di un tag `v*` (es. `v3.4.0`) per Windows, macOS e Linux (quest'ultimo nel container `ubuntu:22.04`, per restare compatibili con glibc 2.35). Prima della pubblicazione ogni pacchetto passa il `--selftest`, la prova dell'aggiornatore (`packaging/prova_aggiornamento.py`), quella della convalida eIDAS e del rapporto ETSI firmato (`packaging/prova_convalida.py`), quella di radici di sistema e HTTPS (`packaging/prova_fiducia.py`), quella del motore su marche non attendibili, esiti conservati, PDF certificati ed estrazione (`packaging/prova_motore.py`) e quella dei formati JAdES e ASiC (`packaging/prova_formati.py`).
 Le librerie sono a versione fissa: `requirements.txt` per il programma, `requirements-build.txt` per compilare; build e prove usano solo quei file.
 A ogni compilazione la copia inclusa della Trusted List AgID viene sostituita con quella ufficiale, se più recente (`packaging/aggiorna_tsl.py`); senza rete resta quella presente.
 Il testo della release è la sezione della versione nel changelog in testa a `P7MReader.py` (`packaging/note_release.py`); per riscrivere le note di una release già pubblicata c'è il workflow *Note delle release*. Rilanciare *Build* con il tag di una release esistente ricompila il commit di quel tag e ne sostituisce pacchetti, impronte e note. Il workflow *Pulizia release* elimina tutte le release tranne una (con i loro tag); senza la parola `ELIMINA` nel campo di conferma fa solo una prova a vuoto.
