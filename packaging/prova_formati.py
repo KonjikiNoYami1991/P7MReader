@@ -8,6 +8,7 @@ Certificati, firme e marche si creano qui; nessuna connessione.
 """
 import asyncio
 import os
+import pathlib
 import shutil
 import sys
 import tempfile
@@ -227,7 +228,7 @@ esito("rotto.asice", contenitore(E_CADES)[:-60], "error")
 segreto = os.path.join(LAVORO, "segreto.txt")
 with open(segreto, "w") as f:
     f.write("SEGRETO")
-xxe = f'<!DOCTYPE a [<!ENTITY x SYSTEM "file://{segreto}"><!ENTITY b "{"y" * 1000}"><!ENTITY c "{"&b;" * 1000}"><!ENTITY d "{"&c;" * 1000}">]>'.encode()
+xxe = f'<!DOCTYPE a [<!ENTITY x SYSTEM "{pathlib.Path(segreto).as_uri()}"><!ENTITY b "{"y" * 1000}"><!ENTITY c "{"&b;" * 1000}"><!ENTITY d "{"&c;" * 1000}">]>'.encode()
 esito("entita-gonfiate.asice", contenitore({**DOCS, "META-INF/signatures.xml": xxe + b"<a>&d;</a>"}), "error")
 r = esito("xxe.asice", contenitore({**DOCS, "META-INF/signatures.xml": xxe + b"<a>&x;</a>"}), "none")
 controlla("entita' esterne: nessuna lettura", "SEGRETO" not in m.report_testuale(r))
