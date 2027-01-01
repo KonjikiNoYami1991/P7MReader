@@ -58,8 +58,10 @@ esegue `pip check`: fallisce se manca una libreria. **macOS 14 minimo**: è il r
 4. Prove qui sotto, commit e push su `main`; il workflow **Prove sui sistemi** deve essere verde.
 5. La titolare avvia **Actions → Build → Run workflow** con `release` = `vX.Y.Z`.
 
-**Scadenza, 17 aprile 2027**: GitHub ritira `ubuntu-22.04`, su cui si compila il pacchetto Linux (blocchi temporanei dal 23 marzo).
-Prima di allora la build Linux va spostata in un container `ubuntu:22.04`, per restare compatibili con glibc 2.35.
+**Pacchetto Linux**: si compila nel container `ubuntu:22.04` su `ubuntu-latest`, perché GitHub ritira la macchina `ubuntu-22.04` il
+17 aprile 2027. Serve a restare compatibili con glibc 2.35 (la build si ferma se il pacchetto ne chiede una più nuova). Il container è
+minimale: una libreria nuova va aggiunta al passo «Strumenti e librerie di sistema». `AGENT_TOOLSDIRECTORY` non va tolto: senza, si
+userebbe il Python della macchina, compilato per una glibc più recente.
 
 Se un job Mac risulta «cancelled» senza essere partito, GitHub non aveva macchine libere: nella pagina dell'esecuzione si usa
 **Re-run failed jobs**, che tiene i pacchetti gia' pronti e poi pubblica la Release. Non serve avviare una build da capo.

@@ -64,11 +64,29 @@ jobs:
             nome: macos-arm64
           - os: macos-15-intel
             nome: macos-x86_64
+          # Si compila nel container ubuntu:22.04 (GitHub ritira la macchina ubuntu-22.04 il 17/04/2027). Cosi' resta
           # glibc 2.35: l'AppImage gira su Debian 12+, Ubuntu 22.04+, Fedora 36+, Arch, openSUSE Tumbleweed...
-          - os: ubuntu-22.04
+          - os: ubuntu-latest
+            contenitore: ubuntu:22.04
             nome: linux-x86_64
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.contenitore }}   # vuoto su Windows e macOS: si lavora direttamente sulla macchina
     steps:
+      # Il container e' minimale: qui va elencato anche cio' che le macchine di GitHub hanno gia'. PyInstaller copia nel
+      # pacchetto le librerie che trova: se ne manca una lo scrive solo nel registro («Library not found»).
+      - name: Strumenti e librerie di sistema (Linux)
+        if: runner.os == 'Linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git file binutils desktop-file-utils \
+            libgtk-3-0 libreadline8 libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libxcb-xkb1 libfontconfig1 libdbus-1-3
+          # Cartella vuota per Python: quella della macchina contiene un Python compilato per una glibc piu' nuova
+          echo "AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepara.outputs.ref }}
@@ -76,14 +94,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-
-      - name: Librerie di sistema (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
-            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
-            libxcb-xkb1 libfontconfig1 libdbus-1-3 file desktop-file-utils
 
       - name: Dipendenze
         run: |
@@ -116,6 +126,14 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 10
         run: QT_QPA_PLATFORM=offscreen dist/P7MReader.app/Contents/MacOS/P7MReader --selftest
+
+      - name: Versione minima di glibc (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          max="$(find dist -name '*.so*' -type f -exec objdump -T {} + 2>/dev/null | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1)"
+          echo "glibc richiesta dal pacchetto: $max"
+          [ -n "$max" ] && [ "$(printf '%s\n' "$max" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ] \
+            || { echo "::error::Il pacchetto richiede $max: non partirebbe su Ubuntu 22.04 e Debian 12"; exit 1; }
 
       - name: Prova di avvio (Linux)
         if: runner.os == 'Linux'
