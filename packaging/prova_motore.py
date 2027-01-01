@@ -5,6 +5,7 @@ Uso:  python packaging/prova_motore.py   (esce con 0 se tutto va come deve; stes
 - esiti conservati: non dipendono dall'ordine dei file ne' dalla rete che prima mancava
 - PDF certificati (DocMDP): modifiche ammesse e non ammesse dal firmatario
 - XML: InclusiveNamespaces PrefixList e marche XAdES di altro tipo
+- norme: dati di revoca di non piu' di 24 ore, fine d'uso di RSA sotto i 3000 bit e SHA-224, LOTL firmata dalla Commissione
 Certificati, CRL e marche si creano qui; l'unica connessione e' a un server locale.
 """
 import asyncio
@@ -201,6 +202,39 @@ controlla(f"busta senza il certificato intermedio: non valido ({f.esito})", f.st
 f = firma(p7m(SOTTO, [INTERMEDIA, CA]))
 controlla(f"subito dopo, stesso firmatario con l'intermedio: valido ({f.esito})", f.stato == "ok")
 
+# ---------- norme: dati di revoca di non piu' di 24 ore (Reg. 2025/1945), fine d'uso degli algoritmi (TS 119 312) ----------
+def crl(giorni):
+    return (x509.CertificateRevocationListBuilder().issuer_name(CA.subject).last_update(fra(giorni)).next_update(fra(20))
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(k_ca.public_key()), False)
+            .add_extension(x509.CRLNumber(2), False).sign(k_ca, hashes.SHA256())).public_bytes(DER)
+
+
+for giorni, vecchia in ((-0.5, False), (-2, True)):
+    pagine["/ca.crl"] = crl(giorni)
+    prepara(revoca=True)
+    f = firma(documento)
+    controlla(f"CRL di {-giorni:g} giorni fa: firma valida, esito ETSI {f.indicazione} {f.sotto_indicazione}",
+              f.stato == "ok" and (f.sotto_indicazione == "TRY_LATER") is vecchia)
+f = firma(p7m(BUONO, [CA], (TSA, CA), fra(-5)))
+controlla(f"la stessa CRL, ma piu' recente della marca: va bene ({f.sotto_indicazione or f.indicazione})", f.sotto_indicazione != "TRY_LATER")
+
+
+def algoritmi(bit, marca=None, dal=None, impronta="sha256"):
+    k = k_firma if bit == 2048 else rsa.generate_private_key(public_exponent=65537, key_size=bit)
+    fi = m.FirmaInfo(algo_hash=impronta, algo_firma="rsassa_pkcs1v15", marca_valida=bool(marca), marca_temporale=marca, valido_dal=dal)
+    return m.controllo_algoritmi(fi, asn(certificato("Algoritmi", k)))
+
+
+anno = lambda a: datetime.datetime(a, 6, 1, tzinfo=datetime.timezone.utc)
+c = algoritmi(2048, anno(2028))
+controlla(f"RSA 2048 nel 2028: ammessa, con la scadenza ({c.dettaglio})", c.stato == "ok" and "2028" in c.dettaglio)
+c = algoritmi(2048, anno(2029))
+controlla(f"RSA 2048 nel 2029: debole ({c.dettaglio})", c.stato == "warn")
+c = algoritmi(2048, anno(2028), anno(2027))
+controlla(f"RSA 2048, certificato del 2027: segnalato ({c.dettaglio})", c.stato == "ok" and "3000" in c.dettaglio)
+controlla("RSA 3072 nel 2029: nessuna nota", algoritmi(3072, anno(2029)).dettaglio == "sha256 / rsassa_pkcs1v15")
+controlla("SHA-224: ammesso nel 2028, debole nel 2029", [algoritmi(3072, anno(a), impronta="sha224").stato for a in (2028, 2029)] == ["ok", "warn"])
+
 # ---------- PDF certificato: modifiche ammesse e non ammesse dal firmatario ----------
 N = generic.pdf_name
 w = IncrementalPdfFileWriter(io.BytesIO(PDF), strict=False)
@@ -280,6 +314,58 @@ controlla(f"XML con PrefixList alterato: scoperto ({f.integrita_msg})", f.integr
 f = firma(xml_firmato(marche=[("AllDataObjectsTimeStamp", b"altro"), ("SignatureTimeStamp", None)]), "d.xml")
 controlla(f"XAdES con due marche: si legge quella della firma ({f.marca_valida})", f.marca_valida is True)
 server.shutdown()
+
+# ---------- LOTL: vale solo se firmata da un certificato pubblicato dalla Commissione ----------
+def lotl(k, c, eu, pivot=()):
+    cert = lambda x: f"<X509Certificate>{b64(x.public_bytes(DER))}</X509Certificate>"
+    punta = lambda paese, certi: (f"<OtherTSLPointer><SchemeTerritory>{paese}</SchemeTerritory>{''.join(map(cert, certi))}</OtherTSLPointer>")
+    radice = etree.fromstring('<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#" Id="l"><SchemeInformationURI>'
+                              + "".join(f"<URI>{u}</URI>" for u in pivot) + "</SchemeInformationURI>"
+                              + punta("EU", eu) + punta("IT", [BUONO]) + "</TrustServiceStatusList>")
+    c14n = lambda e: etree.tostring(e, method="c14n", exclusive=True)
+    f = etree.fromstring(
+        f'<ds:Signature xmlns:ds="{DS}"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="{EXC}"/>'
+        '<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI=""><ds:Transforms>'
+        f'<ds:Transform Algorithm="{DS}enveloped-signature"/><ds:Transform Algorithm="{EXC}"/></ds:Transforms>'
+        '<ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>'
+        f'<ds:DigestValue>{b64(hashlib.sha256(c14n(radice)).digest())}</ds:DigestValue></ds:Reference></ds:SignedInfo>'
+        '<ds:SignatureValue/><ds:KeyInfo><ds:X509Data><ds:X509Certificate>'
+        f'{b64(c.public_bytes(DER))}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature>')
+    radice.append(f)
+    f[1].text = b64(k.sign(c14n(f[0]), padding.PKCS1v15(), hashes.SHA256()))
+    return etree.tostring(radice)
+
+
+sha = lambda c: hashlib.sha256(c.public_bytes(DER)).hexdigest()
+UE, UE_NUOVO = certificato("Commissione", k_ca), certificato("Commissione, nuovo", k_int)
+PIVOT = "https://ec.europa.eu/tools/lotl/eu-lotl-pivot-1.xml"
+m.FIRMATARI_LOTL, scarica_vera, scrivi_vera = {sha(UE)}, m._scarica_url, m._scrivi_atomico
+m._scrivi_atomico = lambda *a: None
+NUOVA = lotl(k_int, UE_NUOVO, [UE_NUOVO], [PIVOT])
+
+
+def firmatari(pagine_lotl):
+    def scarica(url, *_):
+        return pagine_lotl[url]
+    m._scarica_url = scarica
+    vera = m.open if hasattr(m, "open") else None
+    m.open = lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError())        # senza la copia di chi esegue la prova
+    try:
+        return m.carica_lotl(True)
+    finally:
+        del m.open
+        if vera:
+            m.open = vera
+
+
+controlla("LOTL firmata dalla Commissione: accettata", firmatari({m.URL_LOTL: lotl(k_ca, UE, [UE])}) == {sha(BUONO)})
+controlla("LOTL alterata: ignorata", firmatari({m.URL_LOTL: lotl(k_ca, UE, [UE]).replace(b">IT<", b">IT <")}) is None)
+controlla("LOTL integra ma firmata da un altro: ignorata", firmatari({m.URL_LOTL: lotl(k_falsa, CA_FALSA, [CA_FALSA])}) is None)
+controlla("LOTL con un nuovo firmatario annunciato da una pivot: accettata",
+          firmatari({m.URL_LOTL: NUOVA, PIVOT: lotl(k_ca, UE, [UE, UE_NUOVO])}) == {sha(BUONO)})
+controlla("LOTL con una pivot falsa: ignorata", firmatari({m.URL_LOTL: NUOVA, PIVOT: lotl(k_falsa, CA_FALSA, [UE_NUOVO])}) is None)
+m._scarica_url, m._scrivi_atomico = scarica_vera, scrivi_vera
+
 
 # ---------- estrazione e apertura dalla finestra ----------
 prepara(revoca=False)

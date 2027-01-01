@@ -7,7 +7,7 @@ Build:  build_p7mreader.bat  (PyInstaller, P7MReader.spec)
 Dipendenze: python -m pip install -r requirements.txt
 
 Changelog
-3.3.3 (2026-12-27)
+3.3.3 (2027-01-01)
 - Sicurezza: una marca temporale vale come data certa solo se il certificato di chi l'ha emessa arriva a una radice
   attendibile. Prima bastava una marca creata da un'autorita' inventata per far risultare "Verificato" un documento
   firmato con un certificato revocato o scaduto; ora la marca e' segnalata e la firma si valuta senza
@@ -21,6 +21,15 @@ Changelog
 - Corretto: le firme XML con InclusiveNamespaces PrefixList (exc-c14n) non risultano piu' alterate; delle firme XAdES con piu'
   marche si legge quella della firma e non una marca di altro tipo
 - Corretto: nei report CSV i testi che iniziano con = + - @ non diventano formule in Excel
+- Sicurezza: pyhanko 0.38.3, la libreria che legge i PDF firmati: corregge alcune vulnerabilita' nel riconoscere le modifiche
+  fatte dopo la firma. Qualche PDF costruito male, prima accettato, puo' ora essere segnalato. Aggiornate anche attrs e pycparser
+- Norme: la LOTL europea vale solo se la firma un certificato pubblicato dalla Commissione (ETSI TS 119 615), anche quando i
+  certificati cambiano ("pivot LOTL"). Prima bastava che la sua firma fosse integra
+- Norme: l'esito ETSI e' TOTAL-PASSED solo se i dati di revoca del firmatario non hanno piu' di 24 ore, come chiede il
+  Regolamento di esecuzione (UE) 2025/1945; altrimenti INDETERMINATE / TRY_LATER. L'esito "Verificato" non cambia, tranne che
+  con la convalida rigorosa
+- Norme: per le chiavi RSA e DSA sotto i 3000 bit e per SHA-224 si legge la fine d'uso prevista da ETSI TS 119 312 V2.2.1
+  (31/12/2028). Oggi non cambia nessun esito: dopo quella data daranno "Attenzione", salvo marca temporale precedente
 - packaging/prova_motore.py: prova di questi casi nella build
 
 3.3.2 (2026-12-26)
@@ -692,6 +701,14 @@ def etichetta_firma(f: FirmaInfo) -> str:
 # Commissione europea pubblica per l'Italia nella List of Trusted Lists (LOTL): cosi' una lista contraffatta non passa.
 URL_TSL = "https://eidas.agid.gov.it/TL/TSL-IT.xml"
 URL_LOTL = "https://ec.europa.eu/tools/lotl/eu-lotl.xml"
+# Certificati (SHA-256) con cui la Commissione puo' firmare la LOTL: quelli che la LOTL n. 400 del 22/12/2026 indica per se
+# stessa (pubblicazione di riferimento: GU C/2026/1944), ritrovati anche risalendo le pivot LOTL dalla n. 282
+FIRMATARI_LOTL = {"d2064fdd70f6982dcc516b86d9d5c56aea939417c624b2e478c0b29de54f8474",
+                  "e0a620fbb6747362bb933ac44169d676a553444716cf5f31605f12a22b8396b1",
+                  "c0641c4f7d56c431b1c924742db7fce9c1eef7d7fd212113a2768486b3abcdc5",
+                  "df7e29360c34b2b8d6d5f40325c1d4d12c9922cecd33b7407674a74b2b3ca1e5",
+                  "b63d416744e7098bf9ec2caa596a93bc2468e37f8284ba65ecc061711bcbaa18",
+                  "236103f03a8031ae8f47f9059bf8de38564cdbfebedde4a597d50f8980aa653b"}
 _TSL_TIPI_TSA = {"TSA", "TSA/QTST", "TSA/TSS-QC", "TSA/TSS-AdESQCandQES"}
 _TSL_TIPI_FIDUCIA = {"CA/QC", "CA/PKC"} | _TSL_TIPI_TSA
 # stati in cui il servizio e' attivo: "granted" con eIDAS (dal 1/7/2016), i vecchi stati della direttiva 1999/93 prima
@@ -932,15 +949,15 @@ def _scrivi_atomico(percorso: str, dati: bytes):
         pass
 
 
-def certificati_lotl_italia(dati: bytes) -> set:
-    """Impronte SHA-256 dei certificati con cui AgID puo' firmare la Trusted List, secondo la LOTL della Commissione."""
+def certificati_lotl(dati: bytes, paese: str) -> set:
+    """Impronte SHA-256 dei certificati che la LOTL indica per la lista di un paese: "IT" per quella di AgID, "EU" per se stessa."""
     radice = ET.fromstring(dati)
     out = set()
     for ptr in radice.iter():
         if _tag_locale(ptr.tag) != "OtherTSLPointer":
             continue
         territorio = next((_testo_tl(e) for e in ptr.iter() if _tag_locale(e.tag) == "SchemeTerritory"), "")
-        if territorio != "IT":
+        if territorio != paese:
             continue
         for e in ptr.iter():
             if _tag_locale(e.tag) == "X509Certificate" and e.text:
@@ -951,8 +968,35 @@ def certificati_lotl_italia(dati: bytes) -> set:
     return out
 
 
+def lotl_autentica(dati: bytes, noti: set, online: bool) -> bool:
+    """La LOTL vale solo se la firma uno dei certificati pubblicati nella Gazzetta ufficiale UE (ETSI TS 119 615, 4.1).
+    Se la Commissione li ha cambiati dopo l'uscita di questa versione si risale dalle "pivot LOTL": ognuna e' firmata da
+    un certificato della precedente e annuncia i nuovi. `noti` si arricchisce dei certificati cosi' accertati."""
+    def firmatario(lista):
+        esito, _msg, cert = _firma_lista_xml(lista)
+        return hashlib.sha256(cert.dump()).hexdigest() if esito and cert is not None else ""
+
+    chi = firmatario(dati)
+    if chi and chi not in noti and online:
+        indirizzi = [_testo_tl(e) for e in ET.fromstring(dati).iter() if _tag_locale(e.tag) == "URI"]
+        pivot = []
+        for url in [u for u in indirizzi if u.startswith("https://ec.europa.eu/") and u.endswith(".xml")][:10]:    # dalla piu' recente
+            pivot.append(_scarica_url(url))
+            if firmatario(pivot[-1]) in noti:
+                for lista in reversed(pivot):
+                    if firmatario(lista) not in noti:
+                        return False
+                    noti |= certificati_lotl(lista, "EU")
+                break
+    if chi not in noti:
+        return False
+    noti |= certificati_lotl(dati, "EU")
+    return True
+
+
 def carica_lotl(online: bool) -> Optional[set]:
-    """Certificati dei firmatari della lista italiana secondo la LOTL UE (scaricata o in cache); None se non disponibile."""
+    """Certificati dei firmatari della lista italiana secondo la LOTL UE (scaricata o in cache); None se non disponibile
+    o non autentica."""
     cache = os.path.join(cartella_config(), "eu-lotl.xml")
     fonti = []
     if online:
@@ -965,11 +1009,12 @@ def carica_lotl(online: bool) -> Optional[set]:
             fonti.append(("cache", f.read()))
     except Exception:
         pass
+    noti = set(FIRMATARI_LOTL)
     for origine, dati in fonti:
         try:
-            if _firma_lista_xml(dati)[0] is False:      # LOTL alterata: si ignora
+            if not lotl_autentica(dati, noti, online):  # alterata, o firmata da chi non puo' farlo: si ignora
                 continue
-            certificati = certificati_lotl_italia(dati)
+            certificati = certificati_lotl(dati, "IT")
             if not certificati:
                 continue
             if origine == "rete":
@@ -1775,18 +1820,38 @@ def controllo_uso_chiave(cert) -> Controllo:
     return Controllo(nome, "error", T("il certificato non è abilitato alla firma (usi: {usi})", usi=", ".join(sorted(ku))))
 
 
+REVOCA_DATATA = "datata"           # valore del controllo «Revoca»: nessuna revoca, ma da dati vecchi di oltre 24 ore
+# ETSI TS 119 312 V2.2.1 (dicembre 2026), 5.1 e 8.4: chiavi RSA e DSA sotto i 3000 bit e SHA-224 non si usano piu' dopo il
+# 31/12/2028; nuovi certificati con quelle chiavi solo fino al 31/12/2026
+FINE_ALGORITMI = datetime.datetime(2029, 1, 1, tzinfo=datetime.timezone.utc)
+FINE_CERTIFICATI = datetime.datetime(2027, 1, 1, tzinfo=datetime.timezone.utc)
+
+
 def controllo_algoritmi(fi: FirmaInfo, cert) -> Controllo:
-    deboli = []
+    """Algoritmi e chiavi: deboli gia' oggi, oppure oltre la data di fine uso (che conta a oggi o alla marca valida)."""
+    deboli, note = [], []
+    quando = fi.marca_temporale if fi.marca_valida and fi.marca_temporale else datetime.datetime.now(datetime.timezone.utc)
+    if quando.tzinfo is None:
+        quando = quando.replace(tzinfo=datetime.timezone.utc)
     if fi.algo_hash.lower() in ('md5', 'md2', 'sha1'):
         deboli.append(T("impronta {algo}", algo=fi.algo_hash.upper()))
     try:
         if cert.public_key.algorithm == 'rsa' and cert.public_key.bit_size < 2048:
             deboli.append(T("chiave RSA a {bit} bit", bit=cert.public_key.bit_size))
+        elif cert.public_key.algorithm in ('rsa', 'dsa') and cert.public_key.bit_size < 3000:
+            chiave = T("chiave {algo} a {bit} bit", algo=cert.public_key.algorithm.upper(), bit=cert.public_key.bit_size)
+            (deboli if quando >= FINE_ALGORITMI else note).append(chiave)
+            if quando < FINE_ALGORITMI and fi.valido_dal and fi.valido_dal >= FINE_CERTIFICATI:
+                note.append(T("i certificati emessi dal 2027 dovrebbero averne almeno 3000"))
     except Exception:
         pass
+    if fi.algo_hash.lower() == 'sha224':
+        (deboli if quando >= FINE_ALGORITMI else note).append(T("impronta {algo}", algo=fi.algo_hash.upper()))
     testo = " / ".join(x for x in (fi.algo_hash, fi.algo_firma) if x)
     if deboli:
         return Controllo(T("Algoritmi"), "warn", T("algoritmi oggi considerati deboli: {elenco}", elenco=", ".join(deboli)))
+    if note:
+        testo += " — " + T("{elenco}: uso previsto fino al 31/12/2028 (ETSI TS 119 312)", elenco=", ".join(note))
     return Controllo(T("Algoritmi"), "ok", testo or T("non indicati"))
 
 
@@ -1804,6 +1869,20 @@ def controllo_tempi(fi: FirmaInfo) -> Optional[Controllo]:
     if fi.valido_al and d > fi.valido_al:
         return Controllo(nome, "warn", T("la data dichiarata ({data}) è successiva alla scadenza del certificato", data=fmt_dt(d)))
     return None
+
+
+def data_dati_revoca(ctx, cert) -> Optional[datetime.datetime]:
+    """Data (thisUpdate) dei dati di revoca piu' recenti sul certificato: risposte OCSP e CRL del suo emittente."""
+    date = []
+    try:
+        for r in ctx.ocsps:
+            if r['response_status'].native == 'successful':
+                date += [s['this_update'].native for s in r.response_data['responses']
+                         if s['cert_id']['serial_number'].native == cert.serial_number]
+        date += [c['tbs_cert_list']['this_update'].native for c in ctx.crls if c.issuer == cert.issuer]
+    except Exception:
+        pass
+    return max(date, default=None)
 
 
 async def _valida_cert_reale(cert, certs_busta, momento_firma, moment, marca, tsa):
@@ -1890,6 +1969,13 @@ async def _valida_cert_reale(cert, certs_busta, momento_firma, moment, marca, ts
             dopo.append(Controllo(n_revoca, "warn", T("stato non determinabile: server OCSP/CRL non raggiungibili o senza risposta utile")))
         else:
             dopo.append(Controllo(n_revoca, "ok", T("nessuna revoca risultante da OCSP/CRL")))
+            # Regolamento di esecuzione (UE) 2025/1945: per il certificato del firmatario dati di revoca di non piu' di 24 ore
+            # rispetto alla data a cui si valuta la firma. Per le marche temporali nessun limite.
+            del_ = None if tsa else data_dati_revoca(ctx, cert)
+            if del_ is not None and del_ < (moment or ora) - datetime.timedelta(hours=24):
+                dopo[-1].valore = REVOCA_DATATA
+                dopo[-1].dettaglio += " — " + T("ma i dati sono del {data}: più vecchi delle 24 ore ammesse dalla convalida "
+                                                "europea", data=fmt_dt(del_))
     return c, dopo, extra, True
 
 
@@ -1928,7 +2014,7 @@ async def valida_certificato(cert, certs_busta, momento_firma, marca=None, tsa=F
     if quando.tzinfo is None:
         quando = quando.replace(tzinfo=datetime.timezone.utc)
     return ([Controllo(x.nome, x.stato, x.dettaglio, x.codice) for x in prima] + controlli_trusted_list(cert, extra, quando, tsa)
-            + [Controllo(x.nome, x.stato, x.dettaglio, x.codice) for x in dopo])
+            + [Controllo(x.nome, x.stato, x.dettaglio, x.codice, x.valore) for x in dopo])
 
 
 def controllo_integrita(fi: FirmaInfo) -> Controllo:
@@ -2043,8 +2129,8 @@ def _indicazione_etsi(fi: FirmaInfo, c: dict) -> Tuple[str, str]:
         return "INDETERMINATE", "CHAIN_CONSTRAINTS_FAILURE"
     if val is not None and val.stato == "warn":
         return "INDETERMINATE", "OUT_OF_BOUNDS_NO_POE"
-    if rev is None or rev.stato in ("warn", "none"):
-        return "INDETERMINATE", "TRY_LATER"            # revoca non verificata (server muti o controllo disattivato)
+    if rev is None or rev.stato in ("warn", "none") or rev.valore == REVOCA_DATATA:
+        return "INDETERMINATE", "TRY_LATER"            # revoca non verificata (server muti, controllo disattivato, dati vecchi)
     if c.get("algoritmi") is not None and c["algoritmi"].stato == "warn":
         return "INDETERMINATE", "CRYPTO_CONSTRAINTS_FAILURE_NO_POE"
     return "TOTAL-PASSED", ""
@@ -2167,7 +2253,7 @@ def applica_convalida(fi: FirmaInfo):
     problemi = []
     if "algoritmi" in c and c["algoritmi"].stato == "warn":
         problemi.append(c["algoritmi"].dettaglio)
-    if "revoca" in c and c["revoca"].stato in ("warn", "none"):
+    if "revoca" in c and (c["revoca"].stato in ("warn", "none") or c["revoca"].valore == REVOCA_DATATA):
         problemi.append(c["revoca"].dettaglio)
     if "marca" in c and c["marca"].stato == "warn":
         problemi.append(T("marca temporale: {msg}", msg=c["marca"].dettaglio))

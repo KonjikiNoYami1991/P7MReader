@@ -32,6 +32,7 @@ For every signature it applies the **eIDAS Article 32** requirements item by ite
   - [A Trusted List you can trust](#a-trusted-list-you-can-trust)
   - [The same engine in PostaReader](#the-same-engine-in-postareader)
 - [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32)
+  - [Standards applied](#standards-applied)
   - [ETSI validation report, optionally signed](#etsi-validation-report-optionally-signed)
   - [Information notes: technical verification and qualified validation](#information-notes-technical-verification-and-qualified-validation)
 - [Extraction](#extraction)
@@ -382,8 +383,8 @@ For every signature (and countersignature) these checks are performed and shown:
 | **Chain of trust** | Up to a root in the AgID Trusted List, the system store (Windows, macOS keychain, the Linux distribution's CA bundle) or the CAs you added; missing intermediates are downloaded via AIA |
 | **AgID Trusted List** | Status of the certification authority **at signing time**, using the list history (services later withdrawn or suspended are reported) |
 | **eIDAS qualification** | Certificate QcStatements + Trusted List qualifications (QSCD, signature or seal, policy criteria): **qualified electronic signature (QES)**, qualified seal, advanced signature with qualified certificate, remote signing… |
-| **Revocation** | OCSP/CRL (soft-fail: if servers do not answer the result becomes *Warning* and says so) |
-| **Algorithms / key usage** | Weak algorithms (SHA-1, MD5, RSA < 2048) and whether the certificate is enabled for signing |
+| **Revocation** | OCSP/CRL (soft-fail: if servers do not answer the result becomes *Warning* and says so). Data older than 24 hours is pointed out, and the ETSI result is *TRY_LATER*<sup>[12]</sup> |
+| **Algorithms / key usage** | Weak algorithms (SHA-1, MD5, RSA < 2048), end of use on 31/12/2028 for RSA and DSA below 3000 bits and for SHA-224<sup>[25]</sup>, whether the certificate is enabled for signing |
 
 The result is **Verified**, **Warning** or **Invalid**, always with the reason (the first failed check). Every signature also gets the eIDAS Article 32 requirements and the ETSI outcome: see [Validation according to eIDAS Article 32](#validation-according-to-eidas-article-32).
 
@@ -392,7 +393,7 @@ The result is **Verified**, **Warning** or **Invalid**, always with the reason (
 The AgID Trusted List is downloaded at every start (with a cached copy and a copy bundled in the program for offline use) and **is not used unless it is authentic**:
 
 1. its XAdES signature is verified;
-2. the certificate that signed it must be among those the **European Commission** publishes for Italy in the *List of Trusted Lists* (LOTL);
+2. the certificate that signed it must be among those the **European Commission** publishes for Italy in the *List of Trusted Lists* (LOTL). The LOTL in turn counts only if signed with one of the certificates published by the Commission, even after they change<sup>[26]</sup>;
 3. an expired list (*NextUpdate* passed) is reported.
 
 A downloaded copy with an invalid signature or an unknown signer is rejected; a tampered local copy is never loaded. The status is shown in *Settings → Trusted roots* and in the status bar.
@@ -425,7 +426,22 @@ Beyond the technical checks, for every signature P7MReader applies **item by ite
 
 The conclusion is one sentence: *requirements met*, *cannot be fully established* (e.g. revocation not established) or *not met*, with the first missing requirement. Next to it are the **ETSI EN 319 102-1 outcome** (*TOTAL-PASSED*, *TOTAL-FAILED*, *INDETERMINATE* with a sub-indication such as *HASH_FAILURE*, *REVOKED_NO_POE* or *TRY_LATER*) and the **ETSI TS 119 172-4 qualification** (*QESig*, *QESeal*, *AdESigQC*…), using the same codes as the European Commission's DSS library.
 
-With *Settings → Verification → Strict validation* the table shows "Verified" only when the ETSI validation gives *TOTAL-PASSED*: revocation that cannot be established, or is turned off, becomes "Warning".
+With *Settings → Verification → Strict validation* the table shows "Verified" only when the ETSI validation gives *TOTAL-PASSED*: revocation that cannot be established, is turned off, or relies on data older than 24 hours, becomes "Warning".
+
+### Standards applied
+
+Checked in **January 2027**. "Obligation" means written in an EU regulation; "guidance" means written in a technical standard the regulation does not impose.
+
+| Rule | What it asks | In P7MReader |
+|---|---|---|
+| Regulation (EU) No 910/2014, amended by 2024/1183 (eIDAS 2), Articles 32, 32a, 40, 40a<sup>[11]</sup> | **Obligation**: the requirements a signature must meet to be validated | Checked one by one |
+| Implementing Regulation (EU) 2025/1945<sup>[12]</sup>: ETSI TS 119 172-4 V1.1.1 with EN 319 102-1 V1.4.1, TS 119 102-2 V1.4.1, TS 119 612 V2.3.1 | Following these standards gives a **presumption of compliance** with Article 32; it is not the only way to comply. Revocation data for the signer no older than 24 hours | Results, qualification and report follow these standards; the 24-hour limit applies to the ETSI result |
+| ETSI TS 119 312 V2.2.1 (December 2026)<sup>[25]</sup> | **Guidance**: RSA keys below 3000 bits no longer in new certificates after 31/12/2026 and no longer in use after 31/12/2028 | Shown next to the algorithm; "Warning" only after 31/12/2028 without an earlier timestamp |
+| ETSI TS 119 615 V1.4.1<sup>[26]</sup> | Referenced by TS 119 172-4: how to establish that the LOTL and Trusted Lists are authentic | Applied to the LOTL and the Italian list |
+| Implementing Regulation (EU) 2026/248<sup>[27]</sup> | **Obligation for public bodies**: from 23/02/2027 recognise the XAdES, CAdES, PAdES and JAdES formats and ASiC containers | CAdES, PAdES and XAdES are read. **JAdES and ASiC are not supported** |
+| CAD (Italian Legislative Decree 82/2005) | The reform approved as a preliminary draft in November 2026 is not in force yet<sup>[28]</sup> | No change |
+
+ETSI has already published newer versions of some standards (TS 119 172-4 V1.2.1, TS 119 612 V2.4.1): until the regulation changes, the ones in the table apply.
 
 ### ETSI validation report, optionally signed
 
@@ -445,7 +461,7 @@ With *Settings → Verification → Strict validation* the table shows "Verified
 - **AgID list of "verification software".** It is an information page with programs reported by their vendors<sup>[1]</sup>, not the register of qualified services: those are in the AgID Trusted List<sup>[24]</sup>.
 - **Connection to a qualified service.** There is a European protocol for remote validation services, **ETSI TS 119 442**, listed among the standards for accrediting these services (Implementing Regulation 2025/2162)<sup>[14][19]</sup>. It would require a contract with a provider and sending the signature (or the document) to its servers: P7MReader does not provide it for now, so your files stay on your computer.
 
-**Sources on eIDAS validation and qualified services** (consulted in December 2026; the EUR-Lex website could not be reached from the development environment, so some texts were read from consistent copies and commentaries)
+**Sources on eIDAS validation and qualified services** (consulted in December 2026 and January 2027; Regulation 2025/1945 and the ETSI standards were read in the official text, other acts in consistent copies and commentaries, because EUR-Lex was not always reachable)
 
 11. Regulation (EU) No 910/2014 (eIDAS), [consolidated text on EUR-Lex](https://eur-lex.europa.eu/legal-content/IT/TXT/HTML/?uri=CELEX:02014R0910-20240520) and [original text](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX:32014R0910) (Italian)
 12. Implementing Regulation (EU) 2025/1945, validation of signatures and seals (Articles 32, 32a, 40, 40a): [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2025/1945/oj) and [Diritto Bancario commentary](https://www.dirittobancario.it/art/eidas-specifiche-per-la-convalida-di-firme-e-sigilli-elettronici-qualificati/) (Italian)
@@ -461,6 +477,10 @@ With *Settings → Verification → Strict validation* the table shows "Verified
 22. Agenda Digitale, [Preservation standards under the eIDAS regulation](https://www.agendadigitale.eu/documenti/gli-standard-di-conservazione-con-il-regolamento-eidas-che-ce-da-sapere/) (Italian)
 23. EDPS, [opinion on the draft validation implementing acts (June 2025)](https://www.edps.europa.eu/system/files/2025-06/2025_06_06_validation_qualified_electronic_signatures_and_qualified_electronic_seals_based_on_qualified_certificates_en_1.pdf)
 24. AgID, [Italian Trusted List](https://eidas.agid.gov.it/TL/TSL-IT.xml) no. 226 of 2026-12-02 (copy in `TSL-IT.xml`): `QESValidation/Q` services
+25. ETSI, [TS 119 312 V2.2.1](https://www.etsi.org/deliver/etsi_ts/119300_119399/119312/02.02.01_60/ts_119312v020201p.pdf) (December 2026), algorithms and key sizes: clauses 5.1 and 8.4
+26. ETSI, [TS 119 615 V1.4.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/01.04.01_60/ts_119615v010401p.pdf) (May 2026), clause 4.1; European Commission, [pivot LOTL mechanism](https://ec.europa.eu/tools/lotl/pivot-lotl-explanation.html)
+27. Implementing Regulation (EU) 2026/248, signature formats public sector bodies must recognise: [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2026/248/oj)
+28. Cybersecurity360, [reform of the Italian CAD](https://www.cybersecurity360.it/cybersecurity-nazionale/riforma-del-cad-piu-competenze-cyber-ad-acn-e-nuove-regole-per-le-pa/) (26 November 2026, Italian)
 
 ## Extraction
 
@@ -521,7 +541,7 @@ Italian qualified trust service providers (QTSPs) each give away their own progr
 **Sources**
 
 1. AgID, [Verification software](https://www.agid.gov.it/it/piattaforme/firma-elettronica-qualificata/software-verifica) (Italian)
-2. InfoCert, [GoSign Desktop user manual](https://knowledgecenter.infocert.digital/documents/Manuale_Utente_GoSign_(DESKTOP)_PDF.pdf) and [GoSign Desktop PRO guide](https://help.infocert.digital/Home/Guida/guide-to-activate-advanced-features-in-gosign-desktop-pro)
+2. InfoCert, [GoSign Desktop user manual](https://knowledgecenter.infocert.digital/documents/Manuale_Utente_GoSign_(DESKTOP)_PDF.pdf) (consulted in November 2026, no longer online) and [GoSign Desktop PRO guide](https://help.infocert.digital/)
 3. University of Genoa, [Aruba tools handbook (December 2025)](https://ict.unige.it/sites/ict.unige.it/files/2025-12/Vademecum%20Strumenti%20ARUBA-v.4_REV_0.pdf) (Italian)
 4. Fastweb, [Programs to open p7m files](https://www.fastweb.it/fastweb-plus/digital-magazine/programmi-per-file-p7m/) (Italian)
 5. Namirial, [Namirial Sign Desktop: characteristics](https://docs.namirial.app/products/namirialsign/desktop/userguide/characteristics)

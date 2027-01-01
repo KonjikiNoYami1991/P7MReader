@@ -59,7 +59,8 @@ jobs:
         include:
           - os: windows-latest
             nome: windows-x64
-          - os: macos-15
+          # macos-26 (Apple Silicon): a dicembre 2026 macos-15 arm64 restava in coda per mancanza di macchine libere
+          - os: macos-26
             nome: macos-arm64
           - os: macos-15-intel
             nome: macos-x86_64

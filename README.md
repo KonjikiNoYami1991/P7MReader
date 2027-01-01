@@ -32,6 +32,7 @@ Per ogni firma applica i requisiti dell'**art. 32 eIDAS** voce per voce, dà l'e
   - [Una Trusted List di cui fidarsi](#una-trusted-list-di-cui-fidarsi)
   - [Lo stesso motore in PostaReader](#lo-stesso-motore-in-postareader)
 - [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas)
+  - [Norme applicate](#norme-applicate)
   - [Rapporto di convalida ETSI, anche firmato](#rapporto-di-convalida-etsi-anche-firmato)
   - [Note informative: verifica tecnica e convalida qualificata](#note-informative-verifica-tecnica-e-convalida-qualificata)
 - [Estrazione](#estrazione)
@@ -382,8 +383,8 @@ Per ogni firma (e controfirma) vengono eseguiti e mostrati questi controlli:
 | **Catena di fiducia** | Fino a una radice della Trusted List AgID, dell'archivio di sistema (Windows, portachiavi di macOS, raccolta CA della distribuzione Linux) o delle CA aggiunte; i certificati intermedi mancanti si scaricano dall'AIA |
 | **Trusted List AgID** | Stato del certificatore **alla data della firma**, usando lo storico della lista (servizi poi ritirati o sospesi vengono segnalati) |
 | **Qualificazione eIDAS** | QcStatements del certificato + qualificazioni della Trusted List (QSCD, firma o sigillo, criteri di policy): **firma elettronica qualificata (QES)**, sigillo qualificato, firma avanzata con certificato qualificato, firma remota… |
-| **Revoca** | OCSP/CRL (soft-fail: se i server non rispondono l'esito diventa *Attenzione* e lo dice) |
-| **Algoritmi / uso della chiave** | Algoritmi deboli (SHA-1, MD5, RSA < 2048) e abilitazione del certificato alla firma |
+| **Revoca** | OCSP/CRL (soft-fail: se i server non rispondono l'esito diventa *Attenzione* e lo dice). Se i dati hanno più di 24 ore viene scritto, e l'esito ETSI è *TRY_LATER*<sup>[12]</sup> |
+| **Algoritmi / uso della chiave** | Algoritmi deboli (SHA-1, MD5, RSA < 2048), fine d'uso al 31/12/2028 di RSA e DSA sotto i 3000 bit e di SHA-224<sup>[25]</sup>, abilitazione del certificato alla firma |
 
 L'esito è **Verificato**, **Attenzione** o **Non valido**, sempre con il motivo (il primo controllo non superato). Per ogni firma ci sono anche i requisiti dell'art. 32 eIDAS e l'esito ETSI: vedi [Convalida secondo l'art. 32 eIDAS](#convalida-secondo-lart-32-eidas).
 
@@ -392,7 +393,7 @@ L'esito è **Verificato**, **Attenzione** o **Non valido**, sempre con il motivo
 La Trusted List AgID si scarica a ogni avvio (con copia in cache e copia inclusa nel programma per l'uso offline) e **non viene usata se non è autentica**:
 
 1. la sua firma XAdES viene verificata;
-2. il certificato che l'ha firmata deve essere tra quelli che la **Commissione europea** pubblica per l'Italia nella *List of Trusted Lists* (LOTL);
+2. il certificato che l'ha firmata deve essere tra quelli che la **Commissione europea** pubblica per l'Italia nella *List of Trusted Lists* (LOTL). La LOTL a sua volta vale solo se la firma uno dei certificati pubblicati dalla Commissione, anche dopo un loro cambio<sup>[26]</sup>;
 3. se la lista è scaduta (*NextUpdate* superato) viene segnalato.
 
 Una copia scaricata con firma non valida o firmatario sconosciuto viene scartata; una copia locale alterata non viene mai caricata. Lo stato è visibile in *Impostazioni → Radici attendibili* e nella barra di stato.
@@ -424,7 +425,22 @@ Oltre ai controlli tecnici, per ogni firma P7MReader applica **voce per voce i r
 
 La conclusione è una frase sola: *requisiti soddisfatti*, *non dimostrabili per intero* (per esempio revoca non accertabile) o *non soddisfatti*, con il primo requisito che manca. Accanto c'è l'**esito secondo ETSI EN 319 102-1** (*TOTAL-PASSED*, *TOTAL-FAILED*, *INDETERMINATE* con sotto-indicazione, come *HASH_FAILURE*, *REVOKED_NO_POE* o *TRY_LATER*) e la **qualificazione secondo ETSI TS 119 172-4** (*QESig*, *QESeal*, *AdESigQC*…), con gli stessi codici della libreria DSS della Commissione europea.
 
-Con *Impostazioni → Verifica → Convalida rigorosa* l'esito in tabella è «Verificato» solo se la convalida ETSI dà *TOTAL-PASSED*: una revoca non accertabile o disattivata diventa «Attenzione».
+Con *Impostazioni → Verifica → Convalida rigorosa* l'esito in tabella è «Verificato» solo se la convalida ETSI dà *TOTAL-PASSED*: una revoca non accertabile, disattivata o basata su dati di più di 24 ore diventa «Attenzione».
+
+### Norme applicate
+
+Controllate a **gennaio 2027**. «Obbligo» vuol dire scritto in un regolamento UE; «indicazione» vuol dire scritto in uno standard tecnico, che il regolamento non impone.
+
+| Norma | Che cosa chiede | In P7MReader |
+|---|---|---|
+| Regolamento (UE) 910/2014, modificato dal 2024/1183 (eIDAS 2), artt. 32, 32 bis, 40, 40 bis<sup>[11]</sup> | **Obbligo**: i requisiti che una firma deve avere per essere convalidata | Verificati voce per voce |
+| Regolamento di esecuzione (UE) 2025/1945<sup>[12]</sup>: ETSI TS 119 172-4 V1.1.1 con EN 319 102-1 V1.4.1, TS 119 102-2 V1.4.1, TS 119 612 V2.3.1 | Chi segue questi standard è **presunto conforme** all'art. 32; non è l'unico modo per esserlo. Dati di revoca del firmatario di non più di 24 ore | Esiti, qualificazione e rapporto seguono questi standard; il limite di 24 ore vale per l'esito ETSI |
+| ETSI TS 119 312 V2.2.1 (dicembre 2026)<sup>[25]</sup> | **Indicazione**: chiavi RSA sotto i 3000 bit non più in nuovi certificati dopo il 31/12/2026 e non più in uso dopo il 31/12/2028 | Segnalato accanto all'algoritmo; «Attenzione» solo dopo il 31/12/2028 senza una marca temporale precedente |
+| ETSI TS 119 615 V1.4.1<sup>[26]</sup> | Richiamato da TS 119 172-4: come accertare che LOTL e Trusted List siano autentiche | Applicato alla LOTL e alla lista italiana |
+| Regolamento di esecuzione (UE) 2026/248<sup>[27]</sup> | **Obbligo per gli enti pubblici**: dal 23/02/2027 riconoscere i formati XAdES, CAdES, PAdES, JAdES e i contenitori ASiC | Si leggono CAdES, PAdES e XAdES. **JAdES e ASiC non sono supportati** |
+| CAD (d.lgs. 82/2005) | La riforma approvata in via preliminare a novembre 2026 non è ancora in vigore<sup>[28]</sup> | Nessun cambiamento |
+
+ETSI ha già pubblicato versioni più recenti di alcuni standard (TS 119 172-4 V1.2.1, TS 119 612 V2.4.1): finché il regolamento non cambia, fanno fede quelle citate nella tabella.
 
 ### Rapporto di convalida ETSI, anche firmato
 
@@ -432,7 +448,7 @@ Con *Impostazioni → Verifica → Convalida rigorosa* l'esito in tabella è «V
 
 *Report → Rapporto di convalida firmato (XML + PDF)* firma il rapporto con un tuo certificato in un file **PKCS#12** (`.p12` / `.pfx`; la password non viene mai salvata): l'XML riceve una firma **XAdES** racchiusa, come prevede lo schema ETSI, e accanto viene salvata la versione **PDF** con firma **PAdES**. Chiunque può verificare che il rapporto non è stato modificato, anche con P7MReader stesso. È lo spirito dell'art. 33, par. 1, lett. b (risultato della convalida firmato), ma resta **la tua firma**: non quella di un prestatore qualificato.
 
-> P7MReader esegue la convalida secondo i requisiti degli artt. 32, 32 bis e 40 e le norme ETSI, come strumento tecnico, al pari dei programmi gratuiti dei certificatori. Non è un *servizio di convalida qualificato* (artt. 33 e 40): quello può offrirlo solo un prestatore di servizi fiduciari qualificato, vigilato da AgID e iscritto nella Trusted List, che restituisce un rapporto firmato o sigillato da sé (in Italia, a dicembre 2026, nella lista c'è *InfoCert QSVS*<sup>[24]</sup>). Gli esiti di P7MReader non hanno valore legale di per sé.
+> P7MReader esegue la convalida secondo i requisiti degli artt. 32, 32 bis e 40 e le norme ETSI, come strumento tecnico, al pari dei programmi gratuiti dei certificatori. Non è un *servizio di convalida qualificato* (artt. 33 e 40): quello può offrirlo solo un prestatore di servizi fiduciari qualificato, vigilato da AgID e iscritto nella Trusted List, che restituisce un rapporto firmato o sigillato da sé (in Italia, a gennaio 2027, nella lista c'è *InfoCert QSVS*<sup>[24]</sup>). Gli esiti di P7MReader non hanno valore legale di per sé.
 
 ### Note informative: verifica tecnica e convalida qualificata
 
@@ -444,7 +460,7 @@ Con *Impostazioni → Verifica → Convalida rigorosa* l'esito in tabella è «V
 - **Elenco AgID dei «software di verifica».** È una pagina informativa con i programmi segnalati dai produttori<sup>[1]</sup>, non il registro dei servizi qualificati: quelli sono nella Trusted List AgID<sup>[24]</sup>.
 - **Collegamento a un servizio qualificato.** Esiste un protocollo europeo per i servizi di convalida remota, **ETSI TS 119 442**, citato tra le norme per l'accreditamento di questi servizi (Regolamento di esecuzione 2025/2162)<sup>[14][19]</sup>. Richiederebbe un contratto con un prestatore e l'invio della firma (o del documento) ai suoi server: P7MReader per ora non lo prevede, così i documenti restano sul tuo computer.
 
-**Fonti sulla convalida eIDAS e sui servizi qualificati** (consultate a dicembre 2026; il sito EUR-Lex non era raggiungibile dall'ambiente di sviluppo, quindi alcuni testi sono stati letti da copie e commenti concordi)
+**Fonti sulla convalida eIDAS e sui servizi qualificati** (consultate a dicembre 2026 e gennaio 2027; il Regolamento 2025/1945 e gli standard ETSI sono stati letti nel testo ufficiale, altri atti in copie e commenti concordi, perché EUR-Lex non era sempre raggiungibile)
 
 11. Regolamento (UE) n. 910/2014 (eIDAS), [testo consolidato su EUR-Lex](https://eur-lex.europa.eu/legal-content/IT/TXT/HTML/?uri=CELEX:02014R0910-20240520) e [testo originale](https://eur-lex.europa.eu/legal-content/IT/TXT/?uri=CELEX:32014R0910)
 12. Regolamento di esecuzione (UE) 2025/1945, convalida delle firme e dei sigilli (artt. 32, 32 bis, 40, 40 bis): [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2025/1945/oj) e [commento di Diritto Bancario](https://www.dirittobancario.it/art/eidas-specifiche-per-la-convalida-di-firme-e-sigilli-elettronici-qualificati/)
@@ -460,6 +476,10 @@ Con *Impostazioni → Verifica → Convalida rigorosa* l'esito in tabella è «V
 22. Agenda Digitale, [Gli standard di conservazione con il regolamento eIDAS](https://www.agendadigitale.eu/documenti/gli-standard-di-conservazione-con-il-regolamento-eidas-che-ce-da-sapere/)
 23. EDPS, [parere sui progetti di atti di esecuzione per la convalida (giugno 2025)](https://www.edps.europa.eu/system/files/2025-06/2025_06_06_validation_qualified_electronic_signatures_and_qualified_electronic_seals_based_on_qualified_certificates_en_1.pdf)
 24. AgID, [Trusted List italiana](https://eidas.agid.gov.it/TL/TSL-IT.xml) n. 226 del 02/12/2026 (copia in `TSL-IT.xml`): servizi di tipo `QESValidation/Q`
+25. ETSI, [TS 119 312 V2.2.1](https://www.etsi.org/deliver/etsi_ts/119300_119399/119312/02.02.01_60/ts_119312v020201p.pdf) (dicembre 2026), algoritmi e lunghezze delle chiavi: par. 5.1 e 8.4
+26. ETSI, [TS 119 615 V1.4.1](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/01.04.01_60/ts_119615v010401p.pdf) (maggio 2026), par. 4.1; Commissione europea, [meccanismo delle pivot LOTL](https://ec.europa.eu/tools/lotl/pivot-lotl-explanation.html)
+27. Regolamento di esecuzione (UE) 2026/248, formati delle firme che gli enti pubblici devono riconoscere: [EUR-Lex](https://eur-lex.europa.eu/eli/reg_impl/2026/248/oj)
+28. Cybersecurity360, [riforma del CAD](https://www.cybersecurity360.it/cybersecurity-nazionale/riforma-del-cad-piu-competenze-cyber-ad-acn-e-nuove-regole-per-le-pa/) (26 novembre 2026)
 
 ## Estrazione
 
@@ -520,7 +540,7 @@ I certificatori (QTSP) italiani distribuiscono gratuitamente un proprio programm
 **Fonti**
 
 1. AgID, [Software di verifica](https://www.agid.gov.it/it/piattaforme/firma-elettronica-qualificata/software-verifica)
-2. InfoCert, [Manuale utente GoSign Desktop](https://knowledgecenter.infocert.digital/documents/Manuale_Utente_GoSign_(DESKTOP)_PDF.pdf) e [guida GoSign Desktop PRO](https://help.infocert.digital/Home/Guida/guide-to-activate-advanced-features-in-gosign-desktop-pro)
+2. InfoCert, [Manuale utente GoSign Desktop](https://knowledgecenter.infocert.digital/documents/Manuale_Utente_GoSign_(DESKTOP)_PDF.pdf) (consultato a novembre 2026, oggi non più in linea) e [guida GoSign Desktop PRO](https://help.infocert.digital/)
 3. Università di Genova, [Vademecum strumenti Aruba (dicembre 2025)](https://ict.unige.it/sites/ict.unige.it/files/2025-12/Vademecum%20Strumenti%20ARUBA-v.4_REV_0.pdf)
 4. Fastweb, [Programmi per aprire i file p7m](https://www.fastweb.it/fastweb-plus/digital-magazine/programmi-per-file-p7m/)
 5. Namirial, [Namirial Sign Desktop: caratteristiche](https://docs.namirial.app/products/namirialsign/desktop/userguide/characteristics)

@@ -33,6 +33,8 @@ Interfaccia in italiano e inglese; documentazione in **italiano** (`README.md`) 
 - nome del programma nei rapporti e nel campo di firma del PDF; stile delle finestre.
 
 Tutto il resto (controlli, esiti, ETSI, Trusted List, radici di sistema, HTTPS, limite di 50 MB ai download) deve coincidere.
+`FIRMATARI_LOTL` contiene i certificati con cui la Commissione firma la LOTL: se cambiano il programma risale dalle pivot LOTL, ma a ogni
+release conviene riallinearli al puntatore «EU» della LOTL. Le norme seguite sono nel README, «Norme applicate».
 `"revoca": false` spegne OCSP/CRL, non lo scaricamento dei certificati intermedi (AIA): è voluto, in entrambi.
 
 ## Librerie
@@ -55,6 +57,12 @@ esegue `pip check`: fallisce se manca una libreria. **macOS 14 minimo**: è il r
 3. README italiano e inglese; poi `python packaging/genera_indice_readme.py`.
 4. Prove qui sotto, commit e push su `main`; il workflow **Prove sui sistemi** deve essere verde.
 5. La titolare avvia **Actions → Build → Run workflow** con `release` = `vX.Y.Z`.
+
+**Scadenza, 17 aprile 2027**: GitHub ritira `ubuntu-22.04`, su cui si compila il pacchetto Linux (blocchi temporanei dal 23 marzo).
+Prima di allora la build Linux va spostata in un container `ubuntu:22.04`, per restare compatibili con glibc 2.35.
+
+Se un job Mac risulta «cancelled» senza essere partito, GitHub non aveva macchine libere: nella pagina dell'esecuzione si usa
+**Re-run failed jobs**, che tiene i pacchetti gia' pronti e poi pubblica la Release. Non serve avviare una build da capo.
 
 ## Prove
 

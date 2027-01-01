@@ -178,6 +178,11 @@ EN = {
     "stato non determinabile: server OCSP/CRL non raggiungibili o senza risposta utile":
         "status cannot be determined: OCSP/CRL servers unreachable or with no usable answer",
     "nessuna revoca risultante da OCSP/CRL": "no revocation found via OCSP/CRL",
+    "ma i dati sono del {data}: più vecchi delle 24 ore ammesse dalla convalida europea":
+        "but the data is from {data}: older than the 24 hours allowed by European validation rules",
+    "chiave {algo} a {bit} bit": "{bit}-bit {algo} key",
+    "i certificati emessi dal 2027 dovrebbero averne almeno 3000": "certificates issued from 2027 should have at least 3000",
+    "{elenco}: uso previsto fino al 31/12/2028 (ETSI TS 119 312)": "{elenco}: use expected until 31/12/2028 (ETSI TS 119 312)",
 
     # ---------------------------------------------------------------- crittografia e formati
     "libreria 'cryptography' non disponibile": "'cryptography' library not available",
